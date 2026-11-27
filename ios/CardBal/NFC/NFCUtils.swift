@@ -185,7 +185,7 @@ struct ParsedBalance: Hashable {
     let rawFields: [RawDataField]
 }
 
-enum TransactionCategory: String, Codable {
+enum TransactionCategory: String, Codable, Sendable {
     case topUp
     case tapOn
     case tapOff
@@ -203,7 +203,7 @@ enum TransactionCategory: String, Codable {
     case unknown
 }
 
-struct TransitTransaction: Identifiable, Hashable, Codable {
+struct TransitTransaction: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     let date: Date?
     let time: String?
@@ -265,16 +265,47 @@ enum RawHistoryKind {
 }
 
 struct TransactionDecoderRegistry {
+    /// Scoped to one synchronous decode. Only context-aware codecs request bytes,
+    /// and each context is converted at most once, without dropping any indices.
+    final class Context {
+        let hex: [String]
+        lazy var data = hex.map { Data(hexString: $0) }
+
+        init(_ hex: [String]) { self.hex = hex }
+    }
+
     static func decode(raw: String, family: String, technology: String, context: [String], at index: Int, kind: RawHistoryKind = .transactions, relatedContext: [String] = []) -> TransitTransaction? {
+        decode(raw: raw, family: family, technology: technology, context: Context(context),
+               at: index, kind: kind, relatedContext: Context(relatedContext))
+    }
+
+    static func decodeHistory(_ rows: [String], family: String, technology: String, kind: RawHistoryKind,
+                              relatedRows: [String] = [], isCancelled: () -> Bool = { false }) -> [TransitTransaction] {
+        let context = Context(rows)
+        let relatedContext = Context(relatedRows)
+        var result: [TransitTransaction] = []
+        for (index, raw) in rows.enumerated() {
+            guard !isCancelled() else { return [] }
+            if let row = decode(raw: raw, family: family, technology: technology, context: context,
+                                at: index, kind: kind, relatedContext: relatedContext) {
+                result.append(row)
+            }
+        }
+        return result
+    }
+
+    static func decode(raw: String, family: String, technology: String, context: Context, at index: Int,
+                       kind: RawHistoryKind, relatedContext: Context) -> TransitTransaction? {
         let data = Data(hexString: raw)
-        
+        let brand = ICCardBrand.from(family: family)
+
         // Skip empty/all-zeros block check
         if data.allSatisfy({ $0 == 0x00 }) && !raw.isEmpty { return nil }
 
-        if ICCardBrand.from(family: family) == .clipper {
+        if brand == .clipper {
             if technology == "MIFARE Ultralight" { return ClipperUltralightDecoder.decodeTransaction(data) }
             if data.count == 33 {
-                return ClipperDecoder.decodeTransaction(data, context: context.map { Data(hexString: $0) }, index: index)
+                return ClipperDecoder.decodeTransaction(data, context: context.data, index: index)
             }
         }
         #if !APPCLIP
@@ -283,12 +314,8 @@ struct TransactionDecoderRegistry {
         }
         #endif
         if AdditionalCardHistory.handles(family) {
-            return kind == .transactions ? AdditionalCardHistory.decode(raw: raw, family: family, context: context) : nil
+            return kind == .transactions ? AdditionalCardHistory.decode(raw: raw, family: family, context: context.hex) : nil
         }
-        let contextData = context.compactMap { Data(hexString: $0) }
-        let relatedContextData = relatedContext.compactMap { Data(hexString: $0) }
-
-        let brand = ICCardBrand.from(family: family)
         if brand == .macauPass {
             return technology == "ISO7816" && kind == .transactions
                 ? MacauPassDecoder.decodeTransaction(data) : nil
@@ -329,10 +356,9 @@ struct TransactionDecoderRegistry {
         }
         
         if technology == "FeliCa" {
-            return JapaneseICDecoder.decodeTransaction(block: data, context: contextData, index: index, family: family, kind: kind, relatedContext: relatedContextData)
+            return JapaneseICDecoder.decodeTransaction(block: data, context: context.data, index: index, family: family, kind: kind, relatedContext: relatedContext.data)
         } else if technology == "ISO7816" {
             // KS X 6924 (T-money-compatible T-money/U-Money/EZL/NAMANE)
-            let brand = ICCardBrand.from(family: family)
             if family.localizedCaseInsensitiveContains("City Union"), data.count == 23 {
                 return CityUnionDecoder.decodeTransitRecord(data: data, index: index)
             } else if brand == .tUnion && data.count >= 48 {
@@ -1558,21 +1584,27 @@ extension Data {
     var hexString: String { map { String(format: "%02X", $0) }.joined() }
     
     init(hexString: String) {
-        var data = Data()
-        // Strip everything except hex digits
-        let hexDigits = hexString.replacingOccurrences(of: "[^0-9A-Fa-f]", with: "", options: .regularExpression)
-        var text = hexDigits
-        if text.count % 2 != 0 { text = "0" + text }
-        
-        var index = text.startIndex
-        while index < text.endIndex {
-            let nextIndex = text.index(index, offsetBy: 2)
-            if let byte = UInt8(text[index..<nextIndex], radix: 16) {
-                data.append(byte)
+        // Walk from the low nibble end so an odd count gets a leading zero.
+        // As before, only ASCII hex digits contribute, even inside Unicode text.
+        var bytes: [UInt8] = []
+        var low: UInt8?
+        for byte in hexString.utf8.reversed() {
+            let nibble: UInt8
+            switch byte {
+            case 48...57: nibble = byte - 48
+            case 65...70: nibble = byte - 55
+            case 97...102: nibble = byte - 87
+            default: continue
             }
-            index = nextIndex
+            if let previous = low {
+                bytes.append(nibble << 4 | previous)
+                low = nil
+            } else {
+                low = nibble
+            }
         }
-        self = data
+        if let low { bytes.append(low) }
+        self = Data(bytes.reversed())
     }
     
     func sliceHexString(start: Int, length: Int) -> String {

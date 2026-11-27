@@ -294,7 +294,7 @@ struct JapaneseICDecoder: TransitCardDecoder {
         return results
     }
 
-    static func decodeTransaction(block: Data, context: [Data], index: Int, family: String, kind: RawHistoryKind = .transactions, relatedContext: [Data] = []) -> TransitTransaction? {
+    static func decodeTransaction(block: Data, context: @autoclosure () -> [Data], index: Int, family: String, kind: RawHistoryKind = .transactions, relatedContext: @autoclosure () -> [Data] = []) -> TransitTransaction? {
         // KMT's history epoch is not verified. Preserve its raw blocks without
         // interpreting them as Japanese IC records or fabricating dates/fares.
         if KMTCardFormat.matchesFamily(family) { return nil }
@@ -310,7 +310,7 @@ struct JapaneseICDecoder: TransitCardDecoder {
                 exitStation: record.isTopUp ? nil : "Bus stop \(record.alightingStop)", rawData: block.hexString)
         }
         if family.caseInsensitiveCompare("Hanica") == .orderedSame {
-            return kind == .transactions ? decodeHanicaHistory(block: block, context: context, index: index) : nil
+            return kind == .transactions ? decodeHanicaHistory(block: block, context: context(), index: index) : nil
         }
         let brand = ICCardBrand.from(family: family)
         switch brand {
@@ -328,7 +328,7 @@ struct JapaneseICDecoder: TransitCardDecoder {
 
         if brand == .okica {
             guard kind == .transactions else { return nil }
-            return decodeOKICAHistory(block: block, context: context, index: index)
+            return decodeOKICAHistory(block: block, context: context(), index: index)
         }
 
         if brand == .octopus {
@@ -338,6 +338,7 @@ struct JapaneseICDecoder: TransitCardDecoder {
             // We need to find or guess the scan timestamp since Octopus records don't have human-readable dates inside the block easily.
             // But we can at least show the balance and the calculated transaction amount if context is available.
             let balAfter = Decimal(rawBalAfter) / 10
+            let context = context()
             
             var amount: Decimal = 0
             if index + 1 < context.count {
@@ -362,7 +363,7 @@ struct JapaneseICDecoder: TransitCardDecoder {
         }
 
         if kind == .transit {
-            return decodeTransitActivity(block: block, relatedContext: relatedContext)
+            return decodeTransitActivity(block: block, relatedContext: relatedContext())
         }
 
         // --- Existing Japanese IC Logic (Suica/PASMO) ---
@@ -380,6 +381,7 @@ struct JapaneseICDecoder: TransitCardDecoder {
         var amount: Decimal = 0
         var typeStr = "Usage"
         
+        let context = context()
         if index + 1 < context.count {
             let prevBlock = context[index + 1]
             if prevBlock.count >= 12 {

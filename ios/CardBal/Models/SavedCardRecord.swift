@@ -208,17 +208,11 @@ struct SavedCardRecord: Codable, Hashable, Identifiable {
 
     fileprivate func legacyHistory(kind: RawHistoryKind, countsOnly: Bool = false) -> [TransitTransaction] {
         let isTransit = kind == .transit
-        let records = isTransit ? rawTransitHistory : rawTransactions
-        let related = isTransit ? rawTransactions : []
-        var decoded: [TransitTransaction] = []
-        for (index, hex) in records.enumerated() {
-            if countsOnly && Task.isCancelled { return [] }
-            if let row = TransactionDecoderRegistry.decode(raw: hex, family: cardFamily, technology: technology,
-                context: records, at: index, kind: kind, relatedContext: related) {
-                decoded.append(row)
-            }
-        }
-        return decoded
+        // Count-only passes stop when their worker is cancelled; full lists always finish.
+        return TransactionDecoderRegistry.decodeHistory(isTransit ? rawTransitHistory : rawTransactions,
+                                                        family: cardFamily, technology: technology, kind: kind,
+                                                        relatedRows: isTransit ? rawTransactions : [],
+                                                        isCancelled: { countsOnly && Task.isCancelled })
     }
 
     var immediateWalletHistoryCounts: WalletCardHistoryCounts {
@@ -575,6 +569,49 @@ struct SavedCardRecord: Codable, Hashable, Identifiable {
             remainder.removeFirst(count)
         }
         return groups.joined(separator: " ")
+    }
+}
+
+/// A value snapshot, independent of the wallet store and UI. Cosmetic edits
+/// and card reordering don't invalidate decoded history.
+struct SavedCardHistoryInput: Equatable, Sendable {
+    private let card: SavedCardRecord
+
+    init(card: SavedCardRecord) { self.card = card }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        let a = lhs.card, b = rhs.card
+        return a.id == b.id && a.cardFamily == b.cardFamily && a.technology == b.technology
+            && a.selectedAID == b.selectedAID && a.systemCode == b.systemCode
+            && a.rawTransactions == b.rawTransactions && a.rawTransitHistory == b.rawTransitHistory
+            && a.applications == b.applications
+    }
+
+    func load() async -> TransitApplicationHistory.Histories? {
+        // A structured child runs the synchronous codecs off the UI actor and
+        // inherits cancellation from the view's task.
+        await withTaskGroup(of: TransitApplicationHistory.Histories?.self) { group in
+            group.addTask { [card] in
+                guard !Task.isCancelled else { return nil }
+                let apps = card.applicationSnapshots
+                let result: TransitApplicationHistory.Histories
+                if !apps.isEmpty {
+                    result = TransitApplicationHistory.decodeBoth(apps, isCancelled: { Task.isCancelled })
+                } else {
+                    let transactions = TransactionDecoderRegistry.decodeHistory(card.rawTransactions,
+                        family: card.cardFamily, technology: card.technology, kind: .transactions,
+                        isCancelled: { Task.isCancelled })
+                    let transit = TransactionDecoderRegistry.decodeHistory(card.rawTransitHistory,
+                        family: card.cardFamily, technology: card.technology, kind: .transit,
+                        relatedRows: card.rawTransactions, isCancelled: { Task.isCancelled })
+                    guard !Task.isCancelled else { return nil }
+                    result = .init(transactions: sortTransactionsByRecency(transactions),
+                                   transit: sortTransactionsByRecency(transit))
+                }
+                return Task.isCancelled ? nil : result
+            }
+            return await group.next() ?? nil
+        }
     }
 }
 

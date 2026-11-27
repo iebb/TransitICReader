@@ -40,6 +40,28 @@ struct WalletCardHistoryCountScope<Content: View>: View {
     }
 }
 
+/// Retains the decoded result across body updates, but never shows a result
+/// for a different card or an older set of raw records.
+struct SavedCardHistoryReader<Content: View>: View {
+    let card: SavedCardRecord
+    var isEnabled = true
+    @ViewBuilder let content: (TransitApplicationHistory.Histories?) -> Content
+    @State private var loaded: (input: SavedCardHistoryInput, history: TransitApplicationHistory.Histories)?
+    @State private var requestID: UUID?
+
+    var body: some View {
+        let input = isEnabled ? SavedCardHistoryInput(card: card) : nil
+        content(loaded?.input == input ? loaded?.history : nil)
+            .task(id: input) { @MainActor in
+                guard !Task.isCancelled, let input, loaded?.input != input else { return }
+                let request = UUID()
+                requestID = request
+                guard let history = await input.load(), !Task.isCancelled, requestID == request else { return }
+                loaded = (input, history)
+            }
+    }
+}
+
 @MainActor
 struct WalletCardView: View {
     private let cardCornerRadius: CGFloat = 22

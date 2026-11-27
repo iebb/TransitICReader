@@ -1173,24 +1173,28 @@ private struct CardHistoryPane: View {
                                 hasPicker: hasTransactions && hasTransit)
             }
             let displayedMode = counts == nil && previousMode?.cardID == card.id ? previousMode : readyMode
-            content(displayedMode: displayedMode, pending: counts == nil)
-                .onChange(of: card.id) { _ in previousMode = readyMode }
-                .onChange(of: counts) { value in
-                    if value != nil { previousMode = readyMode }
-                }
-                .onChange(of: storedMode) { _ in
-                    if counts != nil { previousMode = readyMode }
-                }
-                .onAppear {
-                    if counts != nil { previousMode = readyMode }
-                }
+            // Counts choose the mode and picker; the list's rows decode off the UI actor.
+            SavedCardHistoryReader(card: card) { history in
+                content(displayedMode: displayedMode, pending: counts == nil, history: history)
+            }
+            .onChange(of: card.id) { _ in previousMode = readyMode }
+            .onChange(of: counts) { value in
+                if value != nil { previousMode = readyMode }
+            }
+            .onChange(of: storedMode) { _ in
+                if counts != nil { previousMode = readyMode }
+            }
+            .onAppear {
+                if counts != nil { previousMode = readyMode }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemBackground))
     }
 
     @ViewBuilder
-    private func content(displayedMode: PaneMode?, pending: Bool) -> some View {
+    private func content(displayedMode: PaneMode?, pending: Bool,
+                         history: TransitApplicationHistory.Histories?) -> some View {
         if let displayedMode {
             VStack(spacing: 0) {
                 if !pending && displayedMode.hasPicker {
@@ -1200,6 +1204,7 @@ private struct CardHistoryPane: View {
                     mode: displayedMode.mode,
                     card: card,
                     store: store,
+                    history: history,
                     appearance: .pane,
                     onOpenDetails: openDetails
                 )

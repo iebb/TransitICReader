@@ -31,11 +31,13 @@ struct SavedCardDetailView: View {
     }
 
     private func detailContent(card: SavedCardRecord) -> some View {
-        cardDetailList(card: card)
-            .navigationTitle(card.localizedDisplayTitle)
+        SavedCardHistoryReader(card: card, isEnabled: viewSelection != .settings) { history in
+            cardDetailList(card: card, history: history)
+        }
+        .navigationTitle(card.localizedDisplayTitle)
     }
 
-    private func cardDetailList(card: SavedCardRecord) -> some View {
+    private func cardDetailList(card: SavedCardRecord, history: TransitApplicationHistory.Histories?) -> some View {
         List {
             if viewSelection == .settings {
                 Section {
@@ -118,9 +120,9 @@ struct SavedCardDetailView: View {
                         }
                     }
                 } else if viewSelection == .transactions {
-                    transactionsSection(card: card)
+                    transactionsSection(card: card, rows: history?.transactions)
                 } else if viewSelection == .transit {
-                    transitHistorySection(card: card)
+                    transitHistorySection(card: card, rows: history?.transit)
                 }
         }
         .alert("Delete Card?", isPresented: $draftDeleteConfirmation) {
@@ -232,14 +234,16 @@ struct SavedCardDetailView: View {
     }
 
     @ViewBuilder
-    private func transactionsSection(card: SavedCardRecord) -> some View {
+    private func transactionsSection(card: SavedCardRecord, rows: [TransitTransaction]?) -> some View {
         Section("Transactions") {
-            let sorted = sortTransactionsByRecency(card.transactions)
+            let sorted = (rows ?? [])
                 .filter { tx in tx.rawData.map { !pendingDeletions.contains($0) } ?? true }
-            if sorted.isEmpty {
+            if rows == nil {
+                ProgressView()
+            } else if sorted.isEmpty {
                 Text("No records found").foregroundStyle(.secondary).font(.subheadline)
             } else {
-                ForEach(sorted, id: \.stableID) { tx in
+                ForEach(sorted) { tx in
                     TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card)
                         .padding(.vertical, 4)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -258,14 +262,16 @@ struct SavedCardDetailView: View {
     }
 
     @ViewBuilder
-    private func transitHistorySection(card: SavedCardRecord) -> some View {
+    private func transitHistorySection(card: SavedCardRecord, rows: [TransitTransaction]?) -> some View {
         Section("Transit Activity") {
-            let sorted = sortTransactionsByRecency(card.transitHistory)
+            let sorted = (rows ?? [])
                 .filter { tx in tx.rawData.map { !pendingDeletions.contains($0) } ?? true }
-            if sorted.isEmpty {
+            if rows == nil {
+                ProgressView()
+            } else if sorted.isEmpty {
                 Text("No records found").foregroundStyle(.secondary).font(.subheadline)
             } else {
-                ForEach(sorted, id: \.stableID) { tx in
+                ForEach(sorted) { tx in
                     TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card)
                         .padding(.vertical, 4)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {

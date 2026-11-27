@@ -332,17 +332,27 @@ enum TransitApplicationHistory {
         var transaction: TransitTransaction
     }
 
+    struct Histories: Sendable {
+        var transactions: [TransitTransaction] = []
+        var transit: [TransitTransaction] = []
+    }
+
     static func decode(_ apps: [TransitApplication], kind: RawHistoryKind) -> [TransitTransaction] {
-        let (purchases, trips, matchedPurchases) = derive(apps, countsOnly: false)
-        if kind == .transactions { return sortTransactionsByRecency(purchases.map(\.transaction)) }
+        let histories = decodeBoth(apps)
+        return kind == .transactions ? histories.transactions : histories.transit
+    }
+
+    static func decodeBoth(_ apps: [TransitApplication], isCancelled: () -> Bool = { false }) -> Histories {
+        let (purchases, trips, matchedPurchases) = derive(apps, countsOnly: false, isCancelled: isCancelled)
         let fallback = purchases.enumerated().compactMap { index, item -> TransitTransaction? in
             includesFallback(item, matched: matchedPurchases.contains(index)) ? item.transaction : nil
         }
-        return sortTransactionsByRecency(trips.map(\.transaction) + fallback)
+        return Histories(transactions: sortTransactionsByRecency(purchases.map(\.transaction)),
+                         transit: sortTransactionsByRecency(trips.map(\.transaction) + fallback))
     }
 
     static func counts(_ apps: [TransitApplication]) -> (transactions: Int, transit: Int) {
-        let (purchases, trips, matchedPurchases) = derive(apps, countsOnly: true)
+        let (purchases, trips, matchedPurchases) = derive(apps, countsOnly: true, isCancelled: { Task.isCancelled })
         let transit = purchases.enumerated().reduce(trips.count) { count, element in
             count + (includesFallback(element.element, matched: matchedPurchases.contains(element.offset)) ? 1 : 0)
         }
@@ -353,12 +363,14 @@ enum TransitApplicationHistory {
         !matched && item.record.isPurchase && (item.app.isCityUnion || item.app.isTUnion)
     }
 
-    private static func derive(_ apps: [TransitApplication], countsOnly: Bool)
+    /// Shared by full lists and count-only chips, so both always see the same rows.
+    /// A cancelled pass returns no rows; callers discard cancelled results.
+    private static func derive(_ apps: [TransitApplication], countsOnly: Bool, isCancelled: () -> Bool)
         -> (purchases: [Item], trips: [Item], matchedPurchases: Set<Int>) {
         var purchases: [Item] = []
         var trips: [Item] = []
         for app in apps {
-            if countsOnly && Task.isCancelled { return ([], [], []) }
+            guard !isCancelled() else { return ([], [], []) }
             let originalLedger = app.records.filter { $0.kind == .transaction }
             let ledger: [TransitApplicationRecord]
             if ICCardBrand.from(family: app.cardFamily) == .snapperPlus {
@@ -371,18 +383,24 @@ enum TransitApplicationHistory {
                 ledger = originalLedger
             }
             let travel = app.records.filter { $0.kind == .transit }
-            for record in ledger + travel {
-                if countsOnly && Task.isCancelled { return ([], [], []) }
-                let context = record.kind == .transit ? travel : ledger
-                let index = context.firstIndex(of: record) ?? 0
+            let ledgerContext = TransactionDecoderRegistry.Context(ledger.map(\.hex))
+            let travelContext = TransactionDecoderRegistry.Context(travel.map(\.hex))
+            let auxiliary = app.isCityUnion ? app.records.filter { $0.kind == .auxiliary } : []
+            // Preserve firstIndex(of:) for exactly equal records, without scanning
+            // the whole context for every row. Equal rows still decode separately.
+            var firstIndices: [TransitApplicationRecord: Int] = [:]
+            for (offset, record) in Array(ledger.enumerated()) + Array(travel.enumerated()) {
+                guard !isCancelled() else { return ([], [], []) }
+                let index = firstIndices[record, default: offset]
+                firstIndices[record] = index
+                let isTransit = record.kind == .transit
                 let decoded: TransitTransaction?
-                if app.isCityUnion && record.data.count == 23 {
-                    decoded = CityUnionDecoder.decodeTransitRecord(data: record.data, index: index,
-                                                                    auxiliary: app.records.filter { $0.kind == .auxiliary })
+                if app.isCityUnion, case let data = record.data, data.count == 23 {
+                    decoded = CityUnionDecoder.decodeTransitRecord(data: data, index: index, auxiliary: auxiliary)
                 } else {
                     decoded = TransactionDecoderRegistry.decode(raw: record.hex, family: app.cardFamily,
-                        technology: app.technology, context: context.map(\.hex), at: index,
-                        kind: record.kind == .transit ? .transit : .transactions, relatedContext: ledger.map(\.hex))
+                        technology: app.technology, context: isTransit ? travelContext : ledgerContext, at: index,
+                        kind: isTransit ? .transit : .transactions, relatedContext: ledgerContext)
                 }
                 guard var tx = decoded else { continue }
                 tx.sourceApplicationID = app.id
@@ -413,19 +431,26 @@ enum TransitApplicationHistory {
 
         // Evaluate both sides' candidates before enrichment changes provenance.
         // A payment and a gate record must form a unique one-to-one pair.
-        var matchesByTrip = [[Int]]()
-        matchesByTrip.reserveCapacity(trips.count)
-        for trip in trips {
-            if countsOnly && Task.isCancelled { return ([], [], []) }
-            matchesByTrip.append(purchases.indices.filter { matchesTravel(purchases[$0], trip) })
+        var uniquePurchaseByTrip: [Int: Int] = [:]
+        var tripCountsByPurchase = Array(repeating: 0, count: purchases.count)
+        for (tripIndex, trip) in trips.enumerated() where trip.app.isTUnion {
+            guard !isCancelled() else { return ([], [], []) }
+            var candidate: Int?
+            var matchCount = 0
+            for purchaseIndex in purchases.indices {
+                if purchaseIndex.isMultiple(of: 64), isCancelled() { return ([], [], []) }
+                guard matchesTravel(purchases[purchaseIndex], trip) else { continue }
+                candidate = purchaseIndex
+                matchCount += 1
+                tripCountsByPurchase[purchaseIndex] += 1
+            }
+            if matchCount == 1 { uniquePurchaseByTrip[tripIndex] = candidate }
         }
         var matchedPurchases = Set<Int>()
-        for tripIndex in trips.indices {
-            if countsOnly && Task.isCancelled { return ([], [], []) }
-            let trip = trips[tripIndex]
-            let matches = matchesByTrip[tripIndex]
-            guard matches.count == 1, let purchaseIndex = matches.first,
-                  matchesByTrip.filter({ $0.contains(purchaseIndex) }).count == 1 else { continue }
+        for (tripIndex, trip) in trips.enumerated() {
+            guard !isCancelled() else { return ([], [], []) }
+            guard let purchaseIndex = uniquePurchaseByTrip[tripIndex],
+                  tripCountsByPurchase[purchaseIndex] == 1 else { continue }
             if !countsOnly {
                 let merged = enriched(purchases[purchaseIndex].transaction, with: trip.transaction)
                 purchases[purchaseIndex].transaction = merged

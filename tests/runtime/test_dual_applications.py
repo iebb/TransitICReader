@@ -24,10 +24,11 @@ def method(source, name):
 class DualApplicationTests(unittest.TestCase):
     def test_readers_history_and_partial_wallet_rescans(self):
         utils = (ROOT / "ios/CardBal/NFC/NFCUtils.swift").read_text()
-        models = utils[utils.index("struct ResultField:"):utils.index("struct TransactionDecoderRegistry")]
+        models = utils[utils.index("public enum ICCardRegion"):utils.index("extension TransitTransaction {")]
         models += utils[utils.index("struct TransitCardSnapshot:"):utils.index("enum StatusKind")]
         models += utils[utils.index("extension Data {"):utils.index("struct BERTLVNode")]
         saved = (ROOT / "ios/CardBal/Models/SavedCardRecord.swift").read_text()
+        models += saved[saved.index("struct SavedCardHistoryInput:"):saved.index("extension SavedCardRecord {")]
         models += (ROOT / "ios/CardBal/Models/ScanResultField.swift").read_text().replace("import Foundation", "")
         decoder = (ROOT / "ios/CardBal/NFC/Decoders/TUnionDecoder.swift").read_text().replace("import CoreNFC", "")
         decoder = decoder.replace("Bundle.main.url(", "resourceURL(")
@@ -61,6 +62,7 @@ class DualApplicationTests(unittest.TestCase):
         adapters = r'''
 import Foundation
 import SQLite3
+import os
 typealias CardTag = NFCTag
 typealias CardAPDU = NFCISO7816APDU
 typealias CardResponseAPDU = NFCISO7816ResponseAPDU
@@ -137,12 +139,6 @@ final class NFCISO7816Tag {
         return (Data(), 0x6A, 0x83)
     }
 }
-enum ICCardBrand {
-    case tUnion, tianfuTong, octopus, snapperPlus, other
-    static func from(family: String) -> Self { family == "天府通" ? .tianfuTong : family.contains("Octopus") ? .octopus : family.contains("Union") ? .tUnion : .other }
-    var region: Region { Region(currencyCode: self == .octopus ? "HKD" : "CNY") }
-}
-struct Region { let currencyCode: String }
 enum CardDateFormatting {
     static func parseCompactDateTime(_ text: String, format: String, brand: ICCardBrand) -> Date? {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
@@ -151,20 +147,24 @@ enum CardDateFormatting {
     }
 }
 func formatCurrency(amount: Decimal, code: String, fractionDigits: Int) -> String { "\(code) \(amount)" }
-struct TransactionDecoderRegistry {
-    static func decode(raw: String, family: String, technology: String, context: [String], at index: Int,
-                       kind: RawHistoryKind = .transactions, relatedContext: [String] = []) -> TransitTransaction? {
-        let data = Data(hexString: raw)
-        if family == "天府通" { return TianfuTongDecoder.decodeRecord(data: data, index: index) }
-        if AdditionalCardHistory.handles(family) { return AdditionalCardHistory.decode(raw: raw, family: family, context: context) }
-        if technology == "FeliCa" {
-            precondition(family == "Octopus", "Wrong family dispatched to FeliCa history")
-            return TransitTransaction(date: nil, amount: -5, terminalID: nil, type: "Octopus", rawData: raw)
-        }
-        if data.count == 23 { return TUnionDecoder.decodePBOC(data: data, index: index) }
-        return TUnionDecoder.decodeTravelRecord(data: data, index: index)
+// Unrelated transport/codec adapters. Saved history uses the real registry,
+// application combiner, hex parser, and T-Union station and record decoders.
+extension JapaneseICDecoder {
+    static func decodeTransaction(block: Data, context: [Data], index: Int, family: String,
+                                  kind: RawHistoryKind, relatedContext: [Data]) -> TransitTransaction? {
+        precondition(family == "Octopus", "Wrong family dispatched to FeliCa history")
+        return TransitTransaction(date: nil, amount: -5, terminalID: nil, type: "Octopus", rawData: block.hexString)
     }
 }
+extension UnsupportedTestDecoder {
+    static func decodeTransaction(_ data: Data) -> TransitTransaction? { nil }
+    static func decodeTransaction(_ data: Data, context: [Data], index: Int) -> TransitTransaction? { nil }
+    static func parseTransitHistory(_ data: Data, sfi: Int, recordIndex: Int, brand: ICCardBrand, logger: os.Logger) -> TransitTransaction? { nil }
+    static func parseSingleTransaction(_ data: Data, sfi: Int, recordIndex: Int, brand: ICCardBrand, logger: os.Logger) -> TransitTransaction? { nil }
+    static func parseNAMANELog(_ data: Data, sfi: Int, recordIndex: Int, isNAMANE: Bool, logger: os.Logger) -> TransitTransaction? { nil }
+}
+typealias CharlieCardDecoder = UnsupportedTestDecoder
+typealias NAMANEDecoder = UnsupportedTestDecoder
 struct SavedCardRecord: Codable, Equatable {
     var id: String
     var technology: String, cardFamily: String, identifierLabel: String, identifierValue: String, rawIdentifierValue: String
@@ -258,9 +258,65 @@ func testDualCurrency(octopus: TransitCardSnapshot, plain: TransitCardSnapshot) 
     let legacy = try JSONDecoder().decode([TransitApplication].self, from: JSONEncoder().encode(plain.applications))
     check(legacy.first?.exchangeRate == nil, "Saved cards without a rate")
 }
+@MainActor
+func testSavedWalletHistory(purchase: Data, travel: Data) async {
+    let aid = TUnionDecoder.applicationAID
+    let purchaseRow = record(purchase)
+    let tripRow = record(travel, sfi: 0x1E, kind: .transit)
+    let count = 768
+    // Identical rows within one file are still real records. Even exact
+    // record equality keeps the original first-index behavior for applications.
+    let generated = snapshot(aid, serial: nil, records: Array(repeating: purchaseRow, count: count)
+                             + [tripRow, tripRow, record(Data(repeating: 0, count: 23))])
+    var saved = SavedCardRecord(snapshot: generated)
+    let input = SavedCardHistoryInput(card: saved)
+    let history = await input.load()!
+    check(history.transactions.count == count && history.transit.count == count + 2,
+          "Duplicate rows, filtering, or ambiguous-trip fallback changed")
+    check(Set(history.transactions.map(\.id)).count == count, "Identical purchases share a list ID")
+    check(history.transactions.allSatisfy { $0.recordNumber == 1 && $0.rawData == purchase.hexString },
+          "Application record indices or row contents changed")
+    check(history.transit.filter { $0.rawData == travel.hexString }.count == 2, "Duplicate rides were lost")
+
+    saved.customTitle = "Renamed"
+    check(SavedCardHistoryInput(card: saved) == input, "Cosmetic edit invalidated history")
+    saved.applications?[0].records.removeLast()
+    check(SavedCardHistoryInput(card: saved) != input, "Changed application history reused stale rows")
+    saved.applications = [] // Explicitly exercises the raw-only saved-record branch.
+    saved.rawTransactions = [purchase.hexString, "----", purchase.hexString, String(repeating: "00", count: 23)]
+    saved.rawTransitHistory = Array(repeating: travel.hexString, count: count)
+    let rawInput = SavedCardHistoryInput(card: saved)
+    let raw = await rawInput.load()!
+    check(raw.transactions.map(\.recordNumber) == [3, 1], "Raw filtering, positions, or recency ordering changed")
+    check(raw.transit.count == count && raw.transit.first?.recordNumber == count,
+          "Large raw ride history lost rows or order")
+    saved.rawTransitHistory.removeLast()
+    check(SavedCardHistoryInput(card: saved) != rawInput, "Deleted raw history reused stale rows")
+
+    let canceled = await Task.detached {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return await input.load()
+    }.value
+    check(canceled == nil, "Canceled request published rows")
+}
+
+func testHexCompatibility() {
+    for text in ["", "no!", " \n０Ｆ𝟙é💳", "A\u{0301}：b / c", " aB-0c : F1 ", "0xFF", "1 23 45",
+                 String(repeating: "Aßb💳:1", count: 32_769)] {
+        // Legacy regex filtering and leading zero padding, with a linear test oracle.
+        var digits = Array(text.replacingOccurrences(of: "[^0-9A-Fa-f]", with: "", options: .regularExpression))
+        if !digits.count.isMultiple(of: 2) { digits.insert("0", at: 0) }
+        let expected = Data(stride(from: 0, to: digits.count, by: 2).map {
+            UInt8(String(digits[$0...($0 + 1)]), radix: 16)!
+        })
+        check(Data(hexString: text) == expected, "Legacy hex filtering or nibble alignment changed")
+    }
+}
+
 @main struct Tests {
     @MainActor static func main() async throws {
         try testChongqingHistory()
+        testHexCompatibility()
         let cu = CityUnionDecoder.applicationAID, tu = TUnionDecoder.applicationAID
         var purchase = Data(repeating: 0, count: 23)
         purchase[1] = 1; purchase[8] = 200; purchase[9] = 6
@@ -283,6 +339,7 @@ func testDualCurrency(octopus: TransitCardSnapshot, plain: TransitCardSnapshot) 
         check(dual.transactions[0].sourceRecordIDs?.count == 3, "Correlated payment evidence lost")
         check(dual.transitHistory.count == 1, "Travel and purchase shown twice")
         check(dual.transitHistory[0].sourceRecordIDs?.count == 3, "Correlated transit evidence lost")
+        await testSavedWalletHistory(purchase: purchase, travel: travel)
         var ambiguous = national.applications![0]
         var anotherTravel = travel; anotherTravel[47] = 1
         ambiguous.records.append(record(anotherTravel, sfi: 0x1E, index: 2, kind: .transit))
@@ -514,7 +571,7 @@ func testDualCurrency(octopus: TransitCardSnapshot, plain: TransitCardSnapshot) 
         check(AdditionalCardHistory.merge([opalRaw, movedOpal]).count == 1, "Moving DESFire slot duplicated history")
         try await testTianfuTong()
         try await testChineseLocal()
-        print("PASS: dual applications, strict correlation, currencies, partial rescans, persistence, and APDU selection/status")
+        print("PASS: saved wallet history, legacy hex compatibility, dual applications, strict correlation, currencies, partial rescans, persistence, and APDU selection/status")
     }
 }
 '''
