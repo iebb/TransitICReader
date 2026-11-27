@@ -25,7 +25,8 @@ def method(source, name):
 class WalletPersistenceTests(unittest.TestCase):
     def test_sqlite_and_cloud_deletion_regressions(self):
         source = STORE.read_text()
-        methods = "\n".join(method(source, name) for name in [
+        wallet_source = source.split("class CardWalletStore: ObservableObject {", 1)[1]
+        methods = "\n".join(method(wallet_source, name) for name in [
             "openDatabase", "saveCardToSQLite", "readDeletedCards", "mergeDeletions",
             "deleteCard", "shouldApplyCloudData", "mergeSQLite", "mergeBackupData",
             "mergeIncomingCard", "consolidateMatchingCards", "save", "load",

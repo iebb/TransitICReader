@@ -32,6 +32,7 @@ struct RideMapView: View {
     @State private var bottomPanel: MapBottomPanel = .collapsed
     @State private var selectedTransaction: RideMapTransactionSelection?
     @State private var loadError: String?
+    @State private var faceImages: [String: UIImage] = [:]
     @State private var loadedRequest: RideMapLoadKey?
     @State private var mappability: RideMapMappability?
     @State private var reloadGate = RideMapReloadGate<RideMapLoadResult>()
@@ -269,7 +270,7 @@ struct RideMapView: View {
 
     @ViewBuilder
     private func cardChipThumbnail(card: SavedCardRecord) -> some View {
-        if let image = store.loadFaceImage(fileName: card.faceImageFileName) {
+        if let name = card.faceImageFileName, let image = faceImages[name] {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
@@ -667,18 +668,13 @@ struct RideMapView: View {
             guard request == loadKey else { return nil }
             let cards = store.cards
             let cached = mappability.flatMap { $0.revision == request.revision ? $0 : nil }
-            let selectedCards = request.cardsForBuild(from: cards, mappability: cached)
-            var images: [String: CGImage] = [:]
-            // Snapshot immutable image inputs on the main actor. Color sampling
-            // and route building don't need the live wallet or its image cache.
-            for name in Set(selectedCards.compactMap(\.faceImageFileName)) {
-                images[name] = store.loadFaceImage(fileName: name)?.cgImage
-            }
-            let input = RideMapLoadInput(key: request, cards: cards, mappability: cached, images: images)
+            let input = RideMapLoadInput(key: request, cards: cards, mappability: cached, faces: store.mapFaceSnapshot())
             return { input.build() }
         }, publish: { result in
             guard request == loadKey else { return }
             mappability = result.mappability
+            faceImages = result.faceImages
+            store.requestMissingMapFaces(result.missingRemoteTokens)
             screenData = result.data
             loadError = result.error
             highlightedRouteID = screenData.routes.first?.id
@@ -785,14 +781,14 @@ private struct RideMapLoadInput: Sendable {
     let key: RideMapLoadKey
     let cards: [SavedCardRecord]
     let mappability: RideMapMappability?
-    let images: [String: CGImage]
+    let faces: WalletMapFaceSnapshot
 
     func build() -> RideMapLoadResult? {
         let database = StationGraphDatabase.shared
         guard !Task.isCancelled else { return nil }
         guard database.isReady else {
             return RideMapLoadResult(
-                data: .empty, mappability: nil,
+                data: .empty, mappability: nil, faceImages: [:], missingRemoteTokens: [],
                 error: String(localized: "The bundled station database could not be loaded.")
             )
         }
@@ -811,14 +807,32 @@ private struct RideMapLoadInput: Sendable {
             resolved = RideMapMappability(revision: key.revision, cardIDs: ids)
         }
         let selectedCards = key.cardsForBuild(from: cards, mappability: resolved)
-        guard let data = builder.build(cards: selectedCards, images: images) else { return nil }
-        return RideMapLoadResult(data: data, mappability: resolved, error: nil)
+        var faceImages: [String: UIImage] = [:]
+        var missingRemoteTokens = Set<String>()
+        var faceColors: [String: Color?] = [:]
+        // Resolve faces only for cards that actually contribute to the map,
+        // including endpoint-only hits in the All Cards fallback.
+        let data = builder.build(cards: selectedCards) { card in
+            guard let name = card.faceImageFileName else { return card.markerColor.color }
+            if let color = faceColors[name] { return color ?? card.markerColor.color }
+            let (image, missingRemoteToken) = faces.load(named: name)
+            faceImages[name] = image
+            if let missingRemoteToken { missingRemoteTokens.insert(missingRemoteToken) }
+            let color = image?.cgImage.flatMap { CardPhotoProcessor.dominantColor(of: $0) }
+            faceColors.updateValue(color, forKey: name)
+            return color ?? card.markerColor.color
+        }
+        guard let data else { return nil }
+        return RideMapLoadResult(data: data, mappability: resolved, faceImages: faceImages,
+                                 missingRemoteTokens: missingRemoteTokens, error: nil)
     }
 }
 
 private struct RideMapLoadResult: Sendable {
     let data: RideMapScreenData
     let mappability: RideMapMappability?
+    let faceImages: [String: UIImage]
+    let missingRemoteTokens: Set<String>
     let error: String?
 }
 
@@ -1755,21 +1769,19 @@ private struct RideMapBuilder {
         }
     }
 
-    func build(cards: [SavedCardRecord], images: [String: CGImage]) -> RideMapScreenData? {
+    func build(cards: [SavedCardRecord], colorForCard: (SavedCardRecord) -> Color) -> RideMapScreenData? {
         var pointCounts: [String: (station: StationGraphStation, count: Int, color: Color, hits: [RideMapPointHit])] = [:]
         var routes: [RideMapRoute] = []
 
         for card in cards {
             guard !Task.isCancelled else { return nil }
-            // Color priority: dominant color from face image > marker color
-            let color: Color = {
-                if let fileName = card.faceImageFileName,
-                   let image = images[fileName],
-                   let dominant = CardPhotoProcessor.dominantColor(of: image) {
-                    return dominant
-                }
-                return card.markerColor.color
-            }()
+            var cachedColor: Color?
+            func color() -> Color {
+                if let cachedColor { return cachedColor }
+                let color = colorForCard(card)
+                cachedColor = color
+                return color
+            }
             for candidate in pointCandidates(for: card) {
                 guard !Task.isCancelled else { return nil }
                 guard let station = database.station(
@@ -1778,6 +1790,7 @@ private struct RideMapBuilder {
                 ) else {
                     continue
                 }
+                let color = color()
                 let key = station.stationCode == "0" ? station.hexCode : station.stationCode
                 var entry = pointCounts[key] ?? (station, 0, color, [])
                 entry.count += 1
@@ -1806,6 +1819,7 @@ private struct RideMapBuilder {
                 )
 
                 if candidate.addsEndpointHits, let startStation {
+                    let color = color()
                     let key = startStation.stationCode == "0" ? startStation.hexCode : startStation.stationCode
                     var entry = pointCounts[key] ?? (startStation, 0, color, [])
                     entry.count += 1
@@ -1823,6 +1837,7 @@ private struct RideMapBuilder {
                     pointCounts[key] = entry
                 }
                 if candidate.addsEndpointHits, let endStation {
+                    let color = color()
                     let key = endStation.stationCode == "0" ? endStation.hexCode : endStation.stationCode
                     var entry = pointCounts[key] ?? (endStation, 0, color, [])
                     entry.count += 1
@@ -1852,7 +1867,7 @@ private struct RideMapBuilder {
                         cardID: card.id,
                         cardTitle: card.localizedDisplayTitle,
                         cardFamily: card.cardFamily,
-                        color: color,
+                        color: color(),
                         startPointID: startStation.stationCode == "0" ? startStation.hexCode : startStation.stationCode,
                         endPointID: endStation.stationCode == "0" ? endStation.hexCode : endStation.stationCode,
                         startName: candidate.startName ?? startStation.stationName,

@@ -13,6 +13,32 @@ struct CardPreset: Identifiable, Hashable {
     let fileName: String
 }
 
+/// Read-only inputs for Ride Map's background face lookup. The image dictionary
+/// is a value snapshot of the wallet cache, not access to the live store.
+struct WalletMapFaceSnapshot: Sendable {
+    let cachedImages: [String: UIImage]
+    let manifest: RemoteFaceManifest?
+    let remoteDirectory: URL
+    let localDirectory: URL
+
+    func load(named fileName: String) -> (image: UIImage?, missingRemoteToken: String?) {
+        if let token = manifest?.entryForBundledAsset(fileName)?.token
+            ?? RemoteFaceManifest.publishedToken(for: fileName) {
+            if let cached = cachedImages[token] { return (cached, nil) }
+            let isToken = RemoteFaceManifest.isToken(token)
+            if isToken, let image = UIImage(contentsOfFile: remoteDirectory.appendingPathComponent(token).path) {
+                return (image, nil)
+            }
+            let fallback = RemoteFaceManifest.offlineAsset(for: token).flatMap { UIImage(named: $0) }
+            return (fallback, isToken ? token : nil)
+        }
+
+        let image = cachedImages[fileName] ?? UIImage(named: fileName)
+            ?? UIImage(contentsOfFile: localDirectory.appendingPathComponent(fileName).path)
+        return (image, nil)
+    }
+}
+
 class CardWalletStore: ObservableObject {
     @Published var cards: [SavedCardRecord] = []
     @Published var isSyncing: Bool = false
@@ -695,6 +721,19 @@ class CardWalletStore: ObservableObject {
 
     func card(withID id: String) -> SavedCardRecord? {
         cards.first(where: { $0.id == id }) ?? cards.first(where: { $0.identityAliases.contains(id) })
+    }
+
+    @MainActor
+    func mapFaceSnapshot() -> WalletMapFaceSnapshot {
+        WalletMapFaceSnapshot(cachedImages: imageCache, manifest: remoteFaces.manifest,
+                              remoteDirectory: remoteFaces.directory, localDirectory: cardFaceDirectoryURL)
+    }
+
+    @MainActor
+    func requestMissingMapFaces(_ tokens: Set<String>) {
+        for token in tokens where imageCache[token] == nil {
+            requestRemoteFace(token)
+        }
     }
 
     func loadFaceImage(fileName: String?) -> UIImage? {

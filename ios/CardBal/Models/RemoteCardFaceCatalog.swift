@@ -6,8 +6,8 @@ import UIKit
 /// demand, are checked against the manifest's sha256 and live outside
 /// CardFaces, so backups and unused-face cleanup ignore them; a missing file is
 /// simply downloaded again. A card stores a face as a `remote.…png` token.
-struct RemoteFaceManifest: Codable, Equatable {
-    struct Match: Codable, Equatable {
+struct RemoteFaceManifest: Codable, Equatable, Sendable {
+    struct Match: Codable, Equatable, Sendable {
         var cityCodes: [String]
         var cityUnionCodes: [String]
         var cardPrefixes: [String]
@@ -24,7 +24,7 @@ struct RemoteFaceManifest: Codable, Equatable {
         }
     }
 
-    struct Design: Codable, Equatable {
+    struct Design: Codable, Equatable, Sendable {
         let id: String
         let name: [String: String]?
         let bundledAsset: String?
@@ -33,7 +33,7 @@ struct RemoteFaceManifest: Codable, Equatable {
         let bytes: Int
     }
 
-    struct Card: Codable, Equatable {
+    struct Card: Codable, Equatable, Sendable {
         let id: String
         let name: [String: String]
         let city: [String: String]?
