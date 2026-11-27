@@ -49,6 +49,7 @@ final class ControlledProbe: @unchecked Sendable {
     @MainActor static func main() async throws {
         await coalesceAndRetryNegative()
         try await recoverPastStall()
+        try await useSlowSuccessOnNextTap()
         await capHungWorkers()
     }
 
@@ -99,6 +100,25 @@ final class ControlledProbe: @unchecked Sendable {
         probe.release(0)
         try await Task.sleep(for: .milliseconds(100))
         precondition(readiness.state == .available, "Late negative replaced recovered readiness")
+    }
+
+    @MainActor static func useSlowSuccessOnNextTap() async throws {
+        // Any second probe traps; the next tap must use the first result.
+        let probe = ControlledProbe([true])
+        let readiness = BuiltInNFCReadiness(timeout: .milliseconds(300)) { probe.run() }
+        var starts = probe.started.makeAsyncIterator()
+        let firstTap = Task { await readiness.resolve(acceptLateSuccess: true) }
+        let start = await starts.next()
+        precondition(start == 0 && readiness.state == .checking)
+        let expired = await firstTap.value
+        precondition(expired == .unknown && readiness.state == .unknown)
+        probe.release(0)
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(readiness.state == .unknown, "Late success must not publish readiness for an expired intent")
+        let passive = await readiness.resolve()
+        precondition(passive == .unknown, "Automatic readiness must not use a late success")
+        let nextTap = await readiness.resolve(acceptLateSuccess: true)
+        precondition(nextTap == .available && readiness.state == .available)
     }
 
     @MainActor static func capHungWorkers() async {
