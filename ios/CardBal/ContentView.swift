@@ -156,6 +156,8 @@ actor KoreanTripCrowdsourcingUploader {
 struct ContentView: View {
     @StateObject private var reader = NFCTransitReader()
     @StateObject private var cardStore = CardWalletStore()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var launchScanDeadline = ContinuousClock.now.advanced(by: .seconds(3))
 
     @State private var selectedTab: Int = {
         #if targetEnvironment(simulator)
@@ -168,7 +170,7 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            ScanHomeView(reader: reader, cardStore: cardStore)
+            ScanHomeView(reader: reader, cardStore: cardStore, launchScanDeadline: launchScanDeadline)
                 .tabItem {
                     Label("Scan", systemImage: "sensor.tag.radiowaves.forward.fill")
                 }
@@ -198,7 +200,14 @@ struct ContentView: View {
                 }
                 .tag(4)
         }
-        .task { await reader.prepareBuiltInReadiness() }
+        .task(id: scenePhase) {
+            if scenePhase == .active { await reader.prepareBuiltInReadiness() }
+        }
+        .onDisappear { reader.cancelPendingScan() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background { reader.cancelPendingScan() }
+        }
+        .onChange(of: selectedTab) { _ in reader.cancelPendingScan() }
         .onReceive(QuickScanRoute.shared.$isPresented) { presented in
             if presented { reader.cancelScanning() }
         }
@@ -249,6 +258,7 @@ private struct AdaptiveTabPlacement: ViewModifier {
 struct ScanHomeView: View {
     @ObservedObject var reader: NFCTransitReader
     @ObservedObject var cardStore: CardWalletStore
+    let launchScanDeadline: ContinuousClock.Instant
     @State private var activeHistoryItem: HistorySheetItem?
     @State private var isShowingSNScanner = false
     @State private var didAttemptLaunchScan = false
@@ -325,12 +335,15 @@ struct ScanHomeView: View {
             }
         }
         .task(id: scenePhase) { await attemptLaunchScan() }
-        .onDisappear { launchScanAllowed = false }
+        .onDisappear {
+            launchScanAllowed = false
+            reader.cancelPendingScan()
+        }
         .onChange(of: scenePhase) { phase in
             if phase == .background { launchScanAllowed = false }
         }
-        .onChange(of: reader.isScanning) { scanning in
-            if scanning { launchScanAllowed = false }
+        .onChange(of: reader.isScanning || reader.isPreparingScan) { busy in
+            if busy { launchScanAllowed = false }
         }
         .onReceive(QuickScanRoute.shared.$isPresented) { presented in
             if presented { launchScanAllowed = false }
@@ -343,11 +356,17 @@ struct ScanHomeView: View {
         guard scenePhase == .active, launchScanAllowed, !didAttemptLaunchScan else { return }
         didAttemptLaunchScan = true
         guard scanOnLaunch, !QuickScanRoute.shared.isPresented,
+              ContinuousClock.now < launchScanDeadline,
               reader.scanReadiness != .unavailable else { return }
         let usesExternal = reader.usesExternalReader
         do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-        if !usesExternal, !Task.isCancelled { await reader.prepareBuiltInReadiness() }
+        if !usesExternal, reader.scanReadiness != .available {
+            guard !Task.isCancelled, launchScanAllowed, ContinuousClock.now < launchScanDeadline,
+                  reader.scanReadiness != .unavailable,
+                  await reader.prepareBuiltInReadiness() == .available else { return }
+        }
         guard !Task.isCancelled, launchScanAllowed, scanOnLaunch,
+              !reader.isPreparingScan, ContinuousClock.now < launchScanDeadline,
               UIApplication.shared.applicationState == .active,
               !QuickScanRoute.shared.isPresented, reader.usesExternalReader == usesExternal,
               reader.scanReadiness == .available else { return }
@@ -483,17 +502,20 @@ struct ScanHomeView: View {
                 Label("Hold the card near the top of your iPhone.", systemImage: "iphone.radiowaves.left.and.right")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            if reader.showsScanStatus {
+            if !reader.usesExternalReader && reader.scanReadiness == .checking {
+                ProgressView("Checking NFC availability…").font(.footnote)
+            } else if reader.showsScanStatus {
                 Label(Localizer.localize(reader.statusMessage), systemImage: reader.statusSymbol)
                     .foregroundStyle(reader.statusColor)
                     .font(.footnote)
             } else if !reader.usesExternalReader {
                 switch reader.scanReadiness {
                 case .unknown:
-                    ProgressView("Checking NFC availability…").font(.footnote)
+                    Text("Card scanning isn't available right now. Try again later.")
+                        .foregroundStyle(.secondary).font(.footnote)
                 case .unavailable:
                     Text("NFC reading is not available.").foregroundStyle(.secondary).font(.footnote)
-                case .available:
+                case .checking, .available:
                     EmptyView()
                 }
             }
@@ -632,7 +654,7 @@ struct ScanHomeView: View {
     @ViewBuilder
     private var readySection: some View {
         Section {
-            ScanPromptView(isExternal: reader.usesExternalReader, isReady: reader.scanReadiness == .available) { options in reader.startScanning(options: options) }
+            ScanPromptView(isExternal: reader.usesExternalReader, isReady: reader.canRequestScan) { options in reader.requestScan(options: options) }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
         }
@@ -780,6 +802,7 @@ struct CardsView: View {
             }
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .navigationTitle("Cards")
+            .onDisappear { reader.cancelPendingScan() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if !store.cards.isEmpty {
@@ -2036,7 +2059,7 @@ struct ScanToolbarItem: ToolbarContent {
             // press offers the choices. A context menu on a toolbar button no
             // longer opens on a long press.
             Menu {
-                ScanPollingChoices { reader.startScanning(options: $0) }
+                ScanPollingChoices { reader.requestScan(options: $0) }
             } label: {
                 Label("Scan a Card", systemImage: "sensor.tag.radiowaves.forward.fill")
                     .labelStyle(.iconOnly)
@@ -2045,9 +2068,9 @@ struct ScanToolbarItem: ToolbarContent {
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             } primaryAction: {
-                reader.startScanning()
+                reader.requestScan()
             }
-            .disabled(reader.isScanning || reader.scanReadiness != .available)
+            .disabled(!reader.canRequestScan)
             .accessibilityLabel(Text("Scan a Card"))
         }
     }

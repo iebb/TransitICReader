@@ -1,6 +1,7 @@
 #if canImport(CoreNFC) && !targetEnvironment(macCatalyst)
 import CoreNFC
 #endif
+import Combine
 import UIKit
 import Foundation
 import os
@@ -14,6 +15,7 @@ final class NFCTransitReader: NSObject, ObservableObject {
     @Published private(set) var latestSnapshot: TransitCardSnapshot?
     @Published private(set) var statusMessage = String(localized: "Ready to scan.")
     @Published private(set) var isScanning = false
+    @Published private(set) var isPreparingScan = false
     @Published private(set) var builtInReadiness = BuiltInNFCReadiness.shared.state
 
     #if !APPCLIP
@@ -22,6 +24,8 @@ final class NFCTransitReader: NSObject, ObservableObject {
 
     #endif
     private let localOnly: Bool
+    private var readinessObservation: AnyCancellable?
+    private var pendingManualScan: Task<Void, Never>?
 
     #if canImport(CoreNFC) && !targetEnvironment(macCatalyst)
     private enum ScanPhase { case regular, octopus, mainland }
@@ -47,6 +51,7 @@ final class NFCTransitReader: NSObject, ObservableObject {
     }
     @Published var prefersExternalReader = UserDefaults.standard.bool(forKey: "prefersExternalReader") {
         didSet {
+            cancelPendingScan()
             UserDefaults.standard.set(prefersExternalReader, forKey: "prefersExternalReader")
             updateStatus(String(localized: "Ready to scan."), kind: .idle)
         }
@@ -63,6 +68,9 @@ final class NFCTransitReader: NSObject, ObservableObject {
         self.localOnly = localOnly
         #endif
         super.init()
+        readinessObservation = BuiltInNFCReadiness.shared.$state.sink { [weak self] in
+            self?.builtInReadiness = $0
+        }
         #if !APPCLIP
         if !localOnly {
             externalReader.observeReaders { [weak self] names in
@@ -98,12 +106,60 @@ final class NFCTransitReader: NSObject, ObservableObject {
         return builtInReadiness
     }
 
-    func prepareBuiltInReadiness() async {
+    @discardableResult
+    func prepareBuiltInReadiness() async -> BuiltInNFCReadiness.State {
         #if !APPCLIP
-        guard localOnly || !requiresExternalReader else { return }
+        guard localOnly || !requiresExternalReader else { return .unavailable }
         #endif
-        let resolved = await BuiltInNFCReadiness.shared.resolve()
-        if builtInReadiness != resolved { builtInReadiness = resolved }
+        return await BuiltInNFCReadiness.shared.resolve()
+    }
+
+    var canRequestScan: Bool {
+        guard !isScanning, !isPreparingScan else { return false }
+        #if !APPCLIP
+        if usesExternalReader { return scanReadiness == .available }
+        #endif
+        // Explicit scans may retry a failed/timed-out iPhone capability check.
+        return true
+    }
+
+    func requestScan(options: CardPollingOption = [.iso18092, .iso14443, .iso15693],
+                     onUnavailable: (() -> Void)? = nil) {
+        guard canRequestScan else { return }
+        if scanReadiness == .available {
+            startScanning(options: options)
+            return
+        }
+        guard UIApplication.shared.applicationState == .active else { return }
+        isPreparingScan = true
+        updateStatus(String(localized: "Ready to scan."), kind: .idle)
+        pendingManualScan = Task { [weak self] in
+            guard let self else { return }
+            let resolved = await self.prepareBuiltInReadiness()
+            guard !Task.isCancelled else { return }
+            self.pendingManualScan = nil
+            self.isPreparingScan = false
+            guard UIApplication.shared.applicationState == .active else { return }
+            #if !APPCLIP
+            guard !self.usesExternalReader else { return }
+            #endif
+            if resolved == .available {
+                self.startScanning(options: options)
+            } else if let onUnavailable {
+                onUnavailable()
+            } else {
+                let message = resolved == .unknown
+                    ? String(localized: "Card scanning isn't available right now. Try again later.")
+                    : String(localized: "NFC reading is not available.")
+                self.updateStatus(message, kind: .error)
+            }
+        }
+    }
+
+    func cancelPendingScan() {
+        pendingManualScan?.cancel()
+        pendingManualScan = nil
+        if isPreparingScan { isPreparingScan = false }
     }
 
     func startScanning(options: CardPollingOption = [.iso18092, .iso14443, .iso15693], suzhouPIN: ChineseLocalProtocol.SuzhouPIN? = nil) {
@@ -180,6 +236,7 @@ final class NFCTransitReader: NSObject, ObservableObject {
     func clearResult() { latestSnapshot = nil }
 
     func cancelScanning() {
+        cancelPendingScan()
         #if !APPCLIP
         cancelExternalScan()
         #endif

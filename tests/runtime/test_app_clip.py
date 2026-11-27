@@ -70,19 +70,23 @@ import Foundation
             executable = path / 'invocation-tests'
             subprocess.run(['swiftc', str(ROOT / 'ios/CardBal/Helpers/ClipInvocation.swift'),
                             str(path / 'QuickScanRoute.swift'), str(path / 'InvocationTests.swift'), '-o', str(executable)], check=True)
-            subprocess.run([str(executable)], check=True)
+            subprocess.run([str(executable)], check=True, timeout=20)
 
 
     @unittest.skipUnless(sys.platform == 'darwin' and shutil.which('swiftc'), 'Swift SDK tests run on remote macOS')
     def test_external_scan_retirement_and_amount_visibility(self):
         from tests.runtime.test_dual_applications import method
         source = (ROOT / 'ios/CardBal/NFC/NFCTransitReader.swift').read_text()
-        start = method(source, 'startScanning').split('        #endif')[0] + '\n    }'
+        start = method(source, 'startScanning').split('        #endif')[0] + '\n        builtInStarts += 1\n    }'
         start = start.replace('        #if !APPCLIP\n', '')
         cancel = method(source, 'cancelScanning')
         cancel = re.sub(r'        #if canImport\(CoreNFC\).*?        #endif', '', cancel, flags=re.S)
         cancel = cancel.replace('        #if !APPCLIP\n', '').replace('        #endif\n', '')
         cancel_external = method(source, 'cancelExternalScan')
+        request = method(source, 'requestScan').replace('        #if !APPCLIP\n', '').replace('        #endif\n', '')
+        cancel_pending = method(source, 'cancelPendingScan')
+        can_request = source[source.index('    var canRequestScan:'):source.index('    func requestScan(')]
+        can_request = can_request.replace('        #if !APPCLIP\n', '').replace('        #endif\n', '')
         view = (ROOT / 'ios/CardBal/Views/QuickScanView.swift').read_text()
         predicate = re.search(r'if (transaction.amountKnown[^\n]+) \{', view).group(1)
         # Compile the production rescan action too; its unavailable branch must
@@ -100,6 +104,11 @@ struct CardPollingOption: OptionSet {
     static let iso18092 = Self(rawValue: 1), iso14443 = Self(rawValue: 2), iso15693 = Self(rawValue: 4)
 }
 enum StatusKind { case idle, error, success }
+@MainActor final class UIApplication {
+    static let shared = UIApplication()
+    enum State { case active, background }
+    var applicationState: State = .active
+}
 enum NFCTestError: Error { case unsupportedCard }
 struct DebugLog {
     static let shared = Self()
@@ -126,13 +135,27 @@ struct DebugLog {
     var selectedExternalReaderName: String?
     var latestSnapshot: Snapshot?
     var status = ""
-    enum Readiness { case unknown, available, unavailable }
+    enum Readiness { case unknown, checking, available, unavailable }
     var scanReadiness = Readiness.available
+    var isPreparingScan = false
+    var pendingManualScan: Task<Void, Never>?
+    var readinessWaiters: [CheckedContinuation<Readiness, Never>] = []
+    var builtInStarts = 0
+    func prepareBuiltInReadiness() async -> Readiness {
+        await withCheckedContinuation { readinessWaiters.append($0) }
+    }
+    func nextReadinessWaiter() async -> CheckedContinuation<Readiness, Never> {
+        while readinessWaiters.isEmpty { await Task.yield() }
+        return readinessWaiters.removeFirst()
+    }
     func updateStatus(_ text: String, kind: StatusKind) { status = text }
     func clearResult() { latestSnapshot = nil }
     START
     CANCEL
     CANCEL_EXTERNAL
+    CANCEL_PENDING
+    CAN_REQUEST
+    REQUEST_SCAN
 }
 @MainActor final class ScanView {
     let reader = Reader()
@@ -151,9 +174,40 @@ func showsAmount(_ transaction: Transaction) -> Bool { PREDICATE }
         precondition(!showsAmount(Transaction(amountKnown: false, hasUnresolvedKoreanTransitFare: false, amount: 0)))
         let view = ScanView()
         view.reader.latestSnapshot = Snapshot(cardFamily: "A")
+        view.reader.usesExternalReader = false
         view.reader.scanReadiness = .unavailable
         view.scan()
+        let unavailable = await view.reader.nextReadinessWaiter()
+        unavailable.resume(returning: .unavailable)
+        await view.reader.pendingManualScan?.value
         precondition(view.reader.latestSnapshot == nil && view.demoSnapshot == nil && !view.isDemo && view.showsUnavailable, "Unavailable rescan retained A")
+        // Dismissing or backgrounding retires the suspended explicit scan;
+        // it must not open NFC or clear a newer intent when its result arrives.
+        let retry = view.reader
+        retry.scanReadiness = .unknown
+        view.scan()
+        let stale = await retry.nextReadinessWaiter()
+        let staleTask = retry.pendingManualScan!
+        retry.cancelPendingScan()
+        view.scan()
+        let fresh = await retry.nextReadinessWaiter()
+        let freshTask = retry.pendingManualScan!
+        stale.resume(returning: .available)
+        await staleTask.value
+        precondition(retry.builtInStarts == 0 && retry.isPreparingScan && retry.pendingManualScan != nil)
+        fresh.resume(returning: .available)
+        await freshTask.value
+        precondition(retry.builtInStarts == 1 && !retry.isPreparingScan)
+
+        view.scan()
+        let background = await retry.nextReadinessWaiter()
+        let backgroundTask = retry.pendingManualScan!
+        UIApplication.shared.applicationState = .background
+        background.resume(returning: .available)
+        await backgroundTask.value
+        precondition(retry.builtInStarts == 1 && !retry.isPreparingScan)
+        UIApplication.shared.applicationState = .active
+
         let reader = Reader()
         reader.startScanning()
         try await Task.sleep(for: .milliseconds(20))
@@ -175,7 +229,8 @@ func showsAmount(_ transaction: Transaction) -> Bool { PREDICATE }
     }
 }
 '''
-        for key, value in [('START', start), ('CANCEL_EXTERNAL', cancel_external), ('CANCEL', cancel), ('SCAN', scan), ('PREDICATE', predicate)]:
+        for key, value in [('START', start), ('CANCEL_EXTERNAL', cancel_external), ('CANCEL_PENDING', cancel_pending), ('CAN_REQUEST', can_request),
+                           ('REQUEST_SCAN', request), ('CANCEL', cancel), ('SCAN', scan), ('PREDICATE', predicate)]:
             harness = harness.replace(key, value)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
@@ -183,4 +238,4 @@ func showsAmount(_ transaction: Transaction) -> Bool { PREDICATE }
             swift.write_text(harness)
             executable = path / 'regressions'
             subprocess.run(['swiftc', '-parse-as-library', str(swift), '-o', str(executable)], check=True)
-            subprocess.run([str(executable)], check=True)
+            subprocess.run([str(executable)], check=True, timeout=20)
