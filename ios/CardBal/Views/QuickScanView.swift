@@ -17,6 +17,7 @@ final class QuickScanRoute: ObservableObject {
 struct QuickScanView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var reader = NFCTransitReader(localOnly: true)
     @State private var showsUnavailable = false
     @State private var demoSnapshot: TransitCardSnapshot?
@@ -42,7 +43,7 @@ struct QuickScanView: View {
                         ProgressView(Localizer.localize(reader.statusMessage))
                         Button("Cancel") { reader.cancelScanning() }
                             .accessibilityIdentifier("clip-cancel")
-                    } else if reader.scanReadiness == .unknown {
+                    } else if reader.scanReadiness == .checking {
                         ProgressView("Checking NFC availability…")
                     } else if reader.hasScanError {
                         Label("Couldn't Read Card", systemImage: "exclamationmark.triangle")
@@ -62,7 +63,7 @@ struct QuickScanView: View {
                                         in: RoundedRectangle(cornerRadius: 16))
                     }
                     .buttonStyle(.plain)
-                    .disabled(reader.isScanning || reader.scanReadiness == .unknown)
+                    .disabled(!reader.canRequestScan)
                     .accessibilityIdentifier("clip-scan")
                     #if APPCLIP
                     VStack(alignment: .leading, spacing: 12) {
@@ -99,7 +100,12 @@ struct QuickScanView: View {
             } message: {
                 Text("Card scanning isn't available right now. Try again later.")
             }
-            .task { await reader.prepareBuiltInReadiness() }
+            .task(id: scenePhase) {
+                if scenePhase == .active { await reader.prepareBuiltInReadiness() }
+            }
+            .onChange(of: scenePhase) { phase in
+                if phase == .background { reader.cancelPendingScan() }
+            }
             .onDisappear { reader.cancelScanning() }
             .onAppear(perform: loadPreview)
         }
@@ -201,9 +207,7 @@ struct QuickScanView: View {
         isDemo = false
         demoSnapshot = nil
         reader.clearResult()
-        guard reader.scanReadiness != .unknown else { return }
-        guard reader.scanReadiness == .available else { showsUnavailable = true; return }
-        reader.startScanning(options: [.iso14443, .iso18092])
+        reader.requestScan(options: [.iso14443, .iso18092]) { self.showsUnavailable = true }
     }
 
     private func loadPreview() {

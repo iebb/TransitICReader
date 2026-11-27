@@ -152,6 +152,8 @@ print("PASS: deletion/relaunch, empty wallet, stale SQLite/JSON, legacy backup, 
         launch = home[home.index("private func attemptLaunchScan()"):]
         self.assertIn("guard scanOnLaunch,", launch)
         self.assertIn("guard !Task.isCancelled, launchScanAllowed, scanOnLaunch,", launch)
+        recheck = launch[launch.index("await reader.prepareBuiltInReadiness()"):launch.index("reader.startScanning()")]
+        self.assertIn("ContinuousClock.now < launchScanDeadline", recheck)
         self.assertLess(launch.index("guard scanOnLaunch"), launch.index("reader.startScanning()"))
 
 

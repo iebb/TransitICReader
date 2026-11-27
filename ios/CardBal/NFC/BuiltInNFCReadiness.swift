@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 #if canImport(CoreNFC) && !targetEnvironment(macCatalyst)
@@ -8,7 +9,7 @@ import CoreNFC
 @MainActor
 final class BuiltInNFCReadiness {
     enum State: Sendable {
-        case unknown, available, unavailable
+        case unknown, checking, available, unavailable
     }
 
     static let shared = BuiltInNFCReadiness {
@@ -19,32 +20,70 @@ final class BuiltInNFCReadiness {
         #endif
     }
 
-    private static let probeQueue = DispatchQueue(label: "ad.neko.cardbal.nfc-capability", qos: .userInitiated)
-    private let probe: @Sendable () -> Bool
-    private var inFlight: Task<State, Never>?
-    private(set) var state: State = .unknown
+    private struct Attempt {
+        let id: UUID
+        let deadline: ContinuousClock.Instant
+        let timer: Task<Void, Never>
+        var waiters: [CheckedContinuation<State, Never>]
+    }
 
-    init(probe: @escaping @Sendable () -> Bool) {
+    private static let probeQueue = DispatchQueue(label: "ad.neko.cardbal.nfc-capability",
+                                                  qos: .userInitiated, attributes: .concurrent)
+    private let probe: @Sendable () -> Bool
+    private let timeout: Duration
+    private var active: Attempt?
+    // Timing out does not cancel synchronous XPC. Leave room for one recovery
+    // attempt behind a hung call, but don't grow the queue if both calls hang.
+    private var workers: Set<UUID> = []
+    private let workerLimit = 2
+    @Published private(set) var state: State = .unknown
+
+    init(timeout: Duration = .milliseconds(1250), probe: @escaping @Sendable () -> Bool) {
+        self.timeout = timeout
         self.probe = probe
     }
 
     func resolve() async -> State {
-        if state != .unknown { return state }
-        if let inFlight { return await inFlight.value }
-
-        // Core NFC can block in synchronous XPC. Use a Dispatch queue, not
-        // the main actor or a Swift cooperative executor, for that call.
-        let probe = self.probe
-        let task = Task {
-            let available = await withCheckedContinuation { continuation in
-                Self.probeQueue.async { continuation.resume(returning: probe()) }
+        if Task.isCancelled || state == .available { return state }
+        return await withCheckedContinuation { waiter in
+            if active != nil {
+                active?.waiters.append(waiter)
+                return
             }
-            let resolved: State = available ? .available : .unavailable
-            state = resolved
-            inFlight = nil
-            return resolved
+            guard workers.count < workerLimit else {
+                waiter.resume(returning: state)
+                return
+            }
+
+            let id = UUID()
+            let deadline = ContinuousClock.now.advanced(by: timeout)
+            let timer = Task { [weak self] in
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                self?.finish(id, with: .unknown)
+            }
+            active = Attempt(id: id, deadline: deadline, timer: timer, waiters: [waiter])
+            workers.insert(id)
+            state = .checking
+
+            // Synchronous XPC must not occupy the main actor or the cooperative executor.
+            let probe = self.probe
+            Self.probeQueue.async { [weak self] in
+                let available = probe()
+                Task { @MainActor [weak self] in
+                    self?.workers.remove(id)
+                    self?.finish(id, with: available ? .available : .unavailable)
+                }
+            }
         }
-        inFlight = task
-        return await task.value
+    }
+
+    private func finish(_ id: UUID, with result: State) {
+        // A timed-out worker can free a slot but cannot publish over a retry.
+        guard let attempt = active, attempt.id == id else { return }
+        active = nil
+        attempt.timer.cancel()
+        let resolved = ContinuousClock.now < attempt.deadline ? result : .unknown
+        state = resolved
+        for waiter in attempt.waiters { waiter.resume(returning: resolved) }
     }
 }

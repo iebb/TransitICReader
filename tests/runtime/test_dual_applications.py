@@ -41,7 +41,7 @@ class DualApplicationTests(unittest.TestCase):
         reader = reader[:reader.index(" #if !APPCLIP\nextension NFCTransitReader {\n    private func performEnhancedFeliCaHandshake")]
         # Exercise the built-in reader state machine independently of UIKit and
         # the external-reader service. Hardware transports have separate tests.
-        cancel = method(reader, "cancelScanning").replace("        cancelExternalScan()", "")
+        cancel = method(reader, "cancelScanning").replace("        cancelExternalScan()", "").replace("        cancelPendingScan()", "")
         clear = "    func clearResult() { latestSnapshot = nil }"
         start = reader.index("    @Published private(set) var externalReaderNames")
         end = reader.index("    var statusSymbol:", start)
@@ -54,7 +54,7 @@ class DualApplicationTests(unittest.TestCase):
         reader = reader.replace("CEPASDecoder.self, StoredValueDecoder.self, ", "")
         reader = reader.replace("decoders.insert(MadridTTPDecoder.self, at: index + 1)", "")
         reader = "\n".join(line for line in reader.splitlines()
-                           if not line.startswith("import ") and "logger" not in line
+                           if (not line.startswith("import ") or line == "import Combine") and "logger" not in line
                            and not line.strip().startswith(("#if", "#endif", "#else")))
         reader = reader.replace(", ObservableObject", "").replace("@Published private(set) ", "").replace("private ", "")
         nfc_stubs = (ROOT / "tests/runtime/fixtures/nfc_reader_stubs.swift").read_text()

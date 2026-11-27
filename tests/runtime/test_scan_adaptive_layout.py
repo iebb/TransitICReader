@@ -68,7 +68,7 @@ class ScanAdaptiveLayoutTests(unittest.TestCase):
         self.assertEqual(self.scan.count(".task(id: scenePhase) { await attemptLaunchScan() }"), 1)
         self.assertEqual(self.scan.count("didAttemptLaunchScan = true"), 1)
         self.assertEqual(self.scan.count("didAttemptLaunchScan = false"), 1)
-        self.assertIn(".onDisappear { launchScanAllowed = false }", body)
+        self.assertIn(".onDisappear {\n            launchScanAllowed = false\n            reader.cancelPendingScan()", body)
         self.assertIn("if phase == .background { launchScanAllowed = false }", body)
         builders = self.scan.split("// These builders", 1)[1]
         self.assertNotIn("@State", builders)
