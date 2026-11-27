@@ -32,6 +32,8 @@ final class BuiltInNFCReadiness {
     private let probe: @Sendable () -> Bool
     private let timeout: Duration
     private var active: Attempt?
+    private var latestProbeID: UUID?
+    private var hasLateSuccess = false
     // Timing out does not cancel synchronous XPC. Leave room for one recovery
     // attempt behind a hung call, but don't grow the queue if both calls hang.
     private var workers: Set<UUID> = []
@@ -43,8 +45,15 @@ final class BuiltInNFCReadiness {
         self.probe = probe
     }
 
-    func resolve() async -> State {
+    func resolve(acceptLateSuccess: Bool = false) async -> State {
         if Task.isCancelled || state == .available { return state }
+        if hasLateSuccess {
+            // Only a new explicit scan may use a result that missed the deadline.
+            guard acceptLateSuccess else { return .unknown }
+            hasLateSuccess = false
+            state = .available
+            return .available
+        }
         return await withCheckedContinuation { waiter in
             if active != nil {
                 active?.waiters.append(waiter)
@@ -56,6 +65,7 @@ final class BuiltInNFCReadiness {
             }
 
             let id = UUID()
+            latestProbeID = id
             let deadline = ContinuousClock.now.advanced(by: timeout)
             let timer = Task { [weak self] in
                 do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
@@ -70,20 +80,30 @@ final class BuiltInNFCReadiness {
             Self.probeQueue.async { [weak self] in
                 let available = probe()
                 Task { @MainActor [weak self] in
-                    self?.workers.remove(id)
-                    self?.finish(id, with: available ? .available : .unavailable)
+                    self?.probeCompleted(id, available: available)
                 }
             }
         }
     }
 
+    private func probeCompleted(_ id: UUID, available: Bool) {
+        workers.remove(id)
+        guard latestProbeID == id else { return }
+        if let attempt = active, ContinuousClock.now < attempt.deadline {
+            finish(id, with: available ? .available : .unavailable)
+        } else {
+            // The timer may not have run yet. Expire any remaining waiters
+            // as unknown before retaining a positive result for the next tap.
+            finish(id, with: .unknown)
+            hasLateSuccess = available
+        }
+    }
+
     private func finish(_ id: UUID, with result: State) {
-        // A timed-out worker can free a slot but cannot publish over a retry.
         guard let attempt = active, attempt.id == id else { return }
         active = nil
         attempt.timer.cancel()
-        let resolved = ContinuousClock.now < attempt.deadline ? result : .unknown
-        state = resolved
-        for waiter in attempt.waiters { waiter.resume(returning: resolved) }
+        state = result
+        for waiter in attempt.waiters { waiter.resume(returning: result) }
     }
 }

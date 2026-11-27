@@ -141,7 +141,7 @@ struct DebugLog {
     var pendingManualScan: Task<Void, Never>?
     var readinessWaiters: [CheckedContinuation<Readiness, Never>] = []
     var builtInStarts = 0
-    func prepareBuiltInReadiness() async -> Readiness {
+    func prepareBuiltInReadiness(acceptLateSuccess: Bool = false) async -> Readiness {
         await withCheckedContinuation { readinessWaiters.append($0) }
     }
     func nextReadinessWaiter() async -> CheckedContinuation<Readiness, Never> {

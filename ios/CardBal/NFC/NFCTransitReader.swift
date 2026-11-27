@@ -107,11 +107,11 @@ final class NFCTransitReader: NSObject, ObservableObject {
     }
 
     @discardableResult
-    func prepareBuiltInReadiness() async -> BuiltInNFCReadiness.State {
+    func prepareBuiltInReadiness(acceptLateSuccess: Bool = false) async -> BuiltInNFCReadiness.State {
         #if !APPCLIP
         guard localOnly || !requiresExternalReader else { return .unavailable }
         #endif
-        return await BuiltInNFCReadiness.shared.resolve()
+        return await BuiltInNFCReadiness.shared.resolve(acceptLateSuccess: acceptLateSuccess)
     }
 
     var canRequestScan: Bool {
@@ -135,7 +135,7 @@ final class NFCTransitReader: NSObject, ObservableObject {
         updateStatus(String(localized: "Ready to scan."), kind: .idle)
         pendingManualScan = Task { [weak self] in
             guard let self else { return }
-            let resolved = await self.prepareBuiltInReadiness()
+            let resolved = await self.prepareBuiltInReadiness(acceptLateSuccess: true)
             guard !Task.isCancelled else { return }
             self.pendingManualScan = nil
             self.isPreparingScan = false
