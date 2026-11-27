@@ -126,7 +126,8 @@ struct DebugLog {
     var selectedExternalReaderName: String?
     var latestSnapshot: Snapshot?
     var status = ""
-    var isNFCAvailable = true
+    enum Readiness { case unknown, available, unavailable }
+    var scanReadiness = Readiness.available
     func updateStatus(_ text: String, kind: StatusKind) { status = text }
     func clearResult() { latestSnapshot = nil }
     START
@@ -150,7 +151,7 @@ func showsAmount(_ transaction: Transaction) -> Bool { PREDICATE }
         precondition(!showsAmount(Transaction(amountKnown: false, hasUnresolvedKoreanTransitFare: false, amount: 0)))
         let view = ScanView()
         view.reader.latestSnapshot = Snapshot(cardFamily: "A")
-        view.reader.isNFCAvailable = false
+        view.reader.scanReadiness = .unavailable
         view.scan()
         precondition(view.reader.latestSnapshot == nil && view.demoSnapshot == nil && !view.isDemo && view.showsUnavailable, "Unavailable rescan retained A")
         let reader = Reader()

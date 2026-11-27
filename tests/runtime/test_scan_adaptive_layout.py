@@ -62,12 +62,14 @@ class ScanAdaptiveLayoutTests(unittest.TestCase):
         body = self.region("var body: some View", "// These builders")
         branch_end = body.index('.navigationTitle("Scan")')
         self.assertNotIn(".sheet", body[:branch_end])
-        self.assertNotIn(".onAppear", body[:branch_end])
+        self.assertNotIn(".task", body[:branch_end])
         for binding in ("$activeHistoryItem", "$detailRoute", "$isShowingSNScanner"):
             self.assertEqual(self.scan.count(".sheet(item: " + binding) + self.scan.count(".sheet(isPresented: " + binding), 1)
-        self.assertEqual(self.scan.count(".onAppear"), 1)
-        self.assertEqual(self.scan.count("didAutoStartScan = true"), 1)
-        self.assertEqual(self.scan.count("didAutoStartScan = false"), 1)
+        self.assertEqual(self.scan.count(".task(id: scenePhase) { await attemptLaunchScan() }"), 1)
+        self.assertEqual(self.scan.count("didAttemptLaunchScan = true"), 1)
+        self.assertEqual(self.scan.count("didAttemptLaunchScan = false"), 1)
+        self.assertIn(".onDisappear { launchScanAllowed = false }", body)
+        self.assertIn("if phase == .background { launchScanAllowed = false }", body)
         builders = self.scan.split("// These builders", 1)[1]
         self.assertNotIn("@State", builders)
 

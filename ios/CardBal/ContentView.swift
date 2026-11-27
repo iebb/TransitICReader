@@ -198,6 +198,7 @@ struct ContentView: View {
                 }
                 .tag(4)
         }
+        .task { await reader.prepareBuiltInReadiness() }
         .onReceive(QuickScanRoute.shared.$isPresented) { presented in
             if presented { reader.cancelScanning() }
         }
@@ -250,7 +251,8 @@ struct ScanHomeView: View {
     @ObservedObject var cardStore: CardWalletStore
     @State private var activeHistoryItem: HistorySheetItem?
     @State private var isShowingSNScanner = false
-    @State private var didAutoStartScan = false
+    @State private var didAttemptLaunchScan = false
+    @State private var launchScanAllowed = true
     @State private var detailRoute: CardDetailRoute?
     @State private var calypsoOnlineLookup: CalypsoOnlineLookupState = .idle
     @AppStorage("hideWelcomeMessage") private var hideWelcomeMessage = false
@@ -258,6 +260,7 @@ struct ScanHomeView: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
@@ -320,20 +323,35 @@ struct ScanHomeView: View {
                     }
                 }
             }
-            .onAppear { 
-                guard !didAutoStartScan else { return }
-                didAutoStartScan = true
-                guard scanOnLaunch else { return }
-                guard !QuickScanRoute.shared.isPresented else { return }
-                guard reader.isNFCAvailable else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    guard scanOnLaunch else { return }
-                    guard !QuickScanRoute.shared.isPresented else { return }
-                    guard reader.isNFCAvailable else { return }
-                    reader.startScanning()
-                } 
-            }
         }
+        .task(id: scenePhase) { await attemptLaunchScan() }
+        .onDisappear { launchScanAllowed = false }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background { launchScanAllowed = false }
+        }
+        .onChange(of: reader.isScanning) { scanning in
+            if scanning { launchScanAllowed = false }
+        }
+        .onReceive(QuickScanRoute.shared.$isPresented) { presented in
+            if presented { launchScanAllowed = false }
+        }
+    }
+
+    private func attemptLaunchScan() async {
+        // The first appearance may be inactive. Wait for activation before
+        // consuming the single launch attempt, but don't re-arm on a return.
+        guard scenePhase == .active, launchScanAllowed, !didAttemptLaunchScan else { return }
+        didAttemptLaunchScan = true
+        guard scanOnLaunch, !QuickScanRoute.shared.isPresented,
+              reader.scanReadiness != .unavailable else { return }
+        let usesExternal = reader.usesExternalReader
+        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+        if !usesExternal, !Task.isCancelled { await reader.prepareBuiltInReadiness() }
+        guard !Task.isCancelled, launchScanAllowed, scanOnLaunch,
+              UIApplication.shared.applicationState == .active,
+              !QuickScanRoute.shared.isPresented, reader.usesExternalReader == usesExternal,
+              reader.scanReadiness == .available else { return }
+        reader.startScanning()
     }
 
     /// Side-by-side panes before iOS 27.1, or when built with an older SDK.
@@ -446,7 +464,7 @@ struct ScanHomeView: View {
                     .font(.subheadline)
             }
             if reader.usesExternalReader {
-                if !reader.isNFCAvailable {
+                if reader.scanReadiness == .unavailable {
                     Text("Connect a compatible USB smart-card reader.").foregroundStyle(.secondary)
                 }
                 // No reader picker without a connected reader.
@@ -469,9 +487,15 @@ struct ScanHomeView: View {
                 Label(Localizer.localize(reader.statusMessage), systemImage: reader.statusSymbol)
                     .foregroundStyle(reader.statusColor)
                     .font(.footnote)
-            } else if !reader.isNFCAvailable && !reader.usesExternalReader {
-                Text("NFC reading is not available.")
-                    .foregroundStyle(.secondary).font(.footnote)
+            } else if !reader.usesExternalReader {
+                switch reader.scanReadiness {
+                case .unknown:
+                    ProgressView("Checking NFC availability…").font(.footnote)
+                case .unavailable:
+                    Text("NFC reading is not available.").foregroundStyle(.secondary).font(.footnote)
+                case .available:
+                    EmptyView()
+                }
             }
             if reader.usesExternalReader && reader.isScanning {
                 Button("Cancel Scan") { reader.cancelExternalScan() }
@@ -607,7 +631,7 @@ struct ScanHomeView: View {
     @ViewBuilder
     private var readySection: some View {
         Section {
-            ScanPromptView(isExternal: reader.usesExternalReader, isReady: reader.isNFCAvailable) { options in reader.startScanning(options: options) }
+            ScanPromptView(isExternal: reader.usesExternalReader, isReady: reader.scanReadiness == .available) { options in reader.startScanning(options: options) }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
         }
@@ -1992,7 +2016,7 @@ struct ScanToolbarItem: ToolbarContent {
             } primaryAction: {
                 reader.startScanning()
             }
-            .disabled(reader.isScanning || !reader.isNFCAvailable)
+            .disabled(reader.isScanning || reader.scanReadiness != .available)
             .accessibilityLabel(Text("Scan a Card"))
         }
     }

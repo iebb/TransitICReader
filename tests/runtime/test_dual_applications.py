@@ -46,11 +46,11 @@ class DualApplicationTests(unittest.TestCase):
         start = reader.index("    @Published private(set) var externalReaderNames")
         end = reader.index("    var statusSymbol:", start)
         reader = reader[:start].replace("private let localOnly: Bool", "private let localOnly = false") + '''
-    var isNFCAvailable: Bool { true }
     func startScanning(options: NFCTagReaderSession.PollingOption = [.iso18092, .iso14443, .iso15693]) {
         startInternalScanning(options: options)
     }
 ''' + clear + '\n' + cancel + '\n' + reader[end:]
+        reader = reader.replace("BuiltInNFCReadiness.shared.state", "BuiltInNFCReadiness.State.available")
         reader = reader.replace("CEPASDecoder.self, StoredValueDecoder.self, ", "")
         reader = reader.replace("decoders.insert(MadridTTPDecoder.self, at: index + 1)", "")
         reader = "\n".join(line for line in reader.splitlines()
@@ -518,7 +518,7 @@ func testDualCurrency(octopus: TransitCardSnapshot, plain: TransitCardSnapshot) 
             swift.write_text(adapters + models + decoder + applications + nfc_stubs + reader + main + chongqing + tianfu + tianfu_tests + china + china_tests)
             shutil.copy2(ROOT / "data/stations/SingaporeTransit.json", directory / "SingaporeTransit.json")
             binary = directory / "test-dual"
-            build = subprocess.run(["swiftc", "-parse-as-library", str(swift), str(ROOT / "ios/CardBal/NFC/ScanProgress.swift"), str(ROOT / "ios/CardBal/Utils/DebugLog.swift"), str(ROOT / "ios/CardBal/Helpers/Localizer.swift"), str(ROOT / "ios/CardBal/Helpers/SingaporeTransitCatalog.swift"), str(ROOT / "ios/CardBal/NFC/Profiles/SnapperPlusProtocol.swift"), *[str(ROOT / "ios/CardBal/NFC/Profiles" / name) for name in ["AdditionalCardHistory.swift", "CEPASProtocol.swift", "CalypsoProtocol.swift", "StoredValueProtocol.swift", "ChineseLocalProtocol.swift"]], "-o", str(binary)], capture_output=True, text=True)
+            build = subprocess.run(["swiftc", "-parse-as-library", str(swift), str(ROOT / "ios/CardBal/NFC/BuiltInNFCReadiness.swift"), str(ROOT / "ios/CardBal/NFC/ScanProgress.swift"), str(ROOT / "ios/CardBal/Utils/DebugLog.swift"), str(ROOT / "ios/CardBal/Helpers/Localizer.swift"), str(ROOT / "ios/CardBal/Helpers/SingaporeTransitCatalog.swift"), str(ROOT / "ios/CardBal/NFC/Profiles/SnapperPlusProtocol.swift"), *[str(ROOT / "ios/CardBal/NFC/Profiles" / name) for name in ["AdditionalCardHistory.swift", "CEPASProtocol.swift", "CalypsoProtocol.swift", "StoredValueProtocol.swift", "ChineseLocalProtocol.swift"]], "-o", str(binary)], capture_output=True, text=True)
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
             run = subprocess.run([str(binary), str(ROOT)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
