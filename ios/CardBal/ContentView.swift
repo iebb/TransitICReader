@@ -1148,15 +1148,21 @@ private struct CardHistoryPane: View {
     let openDetails: (TransitTransaction) -> Void
 
     var body: some View {
-        let hasTransactions = !card.transactions.isEmpty
-        let hasTransit = !card.transitHistory.isEmpty
-        content(hasTransactions: hasTransactions, hasTransit: hasTransit)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(uiColor: .systemBackground))
+        SavedCardHistoryReader(card: card) { history in
+            if let history {
+                content(history: history)
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemBackground))
     }
 
     @ViewBuilder
-    private func content(hasTransactions: Bool, hasTransit: Bool) -> some View {
+    private func content(history: TransitApplicationHistory.Histories) -> some View {
+        let hasTransactions = !history.transactions.isEmpty
+        let hasTransit = !history.transit.isEmpty
         if hasTransactions || hasTransit {
             VStack(spacing: 0) {
                 if hasTransactions && hasTransit {
@@ -1166,6 +1172,7 @@ private struct CardHistoryPane: View {
                     mode: resolvedMode(hasTransactions: hasTransactions, hasTransit: hasTransit),
                     card: card,
                     store: store,
+                    history: history,
                     appearance: .pane,
                     onOpenDetails: openDetails
                 )

@@ -18,6 +18,28 @@ struct WalletCardLayout: Layout {
     }
 }
 
+/// Retains the decoded result across body updates, but never shows a result
+/// for a different card or an older set of raw records.
+struct SavedCardHistoryReader<Content: View>: View {
+    let card: SavedCardRecord
+    var isEnabled = true
+    @ViewBuilder let content: (TransitApplicationHistory.Histories?) -> Content
+    @State private var loaded: (input: SavedCardHistoryInput, history: TransitApplicationHistory.Histories)?
+    @State private var requestID: UUID?
+
+    var body: some View {
+        let input = isEnabled ? SavedCardHistoryInput(card: card) : nil
+        content(loaded?.input == input ? loaded?.history : nil)
+            .task(id: input) { @MainActor in
+                guard !Task.isCancelled, let input, loaded?.input != input else { return }
+                let request = UUID()
+                requestID = request
+                guard let history = await input.load(), !Task.isCancelled, requestID == request else { return }
+                loaded = (input, history)
+            }
+    }
+}
+
 struct WalletCardView: View {
     private let cardCornerRadius: CGFloat = 22
     let card: SavedCardRecord
@@ -53,6 +75,13 @@ struct WalletCardView: View {
     private var balanceTextColor: Color { .white }
 
     var body: some View {
+        SavedCardHistoryReader(card: card) { history in
+            cardFace(transactionCount: history?.transactions.count ?? 0,
+                     transitCount: history?.transit.count ?? 0)
+        }
+    }
+
+    private func cardFace(transactionCount: Int, transitCount: Int) -> some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let dynamicRadius = width / 27.0
@@ -182,9 +211,6 @@ struct WalletCardView: View {
                     }
 
                     Spacer()
-
-                    let transactionCount = card.transactions.count
-                    let transitCount = card.transitHistory.count
 
                     HStack(alignment: .bottom) {
                         HStack(spacing: 8) {

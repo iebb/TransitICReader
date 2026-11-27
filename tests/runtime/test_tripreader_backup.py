@@ -155,8 +155,17 @@ enum CardDateFormatting {
 }
 func formatCurrency(amount: Decimal, code: String, fractionDigits: Int) -> String { "\(code) \(amount)" }
 struct TransactionDecoderRegistry {
+    // This import fixture only needs the T-Union codecs, which don't read context.
+    struct Context { init(_ hex: [String]) {} }
+
     static func decode(raw: String, family: String, technology: String, context: [String], at index: Int,
                        kind: RawHistoryKind = .transactions, relatedContext: [String] = []) -> TransitTransaction? {
+        decode(raw: raw, family: family, technology: technology, context: Context(context),
+               at: index, kind: kind, relatedContext: Context(relatedContext))
+    }
+
+    static func decode(raw: String, family: String, technology: String, context: Context, at index: Int,
+                       kind: RawHistoryKind, relatedContext: Context) -> TransitTransaction? {
         let data = Data(hexString: raw)
         if data.count == 23 { return TUnionDecoder.decodePBOC(data: data, index: index) }
         return TUnionDecoder.decodeTravelRecord(data: data, index: index)

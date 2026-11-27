@@ -938,16 +938,18 @@ struct QuickHistorySheet: View {
 
     var body: some View {
         NavigationStack {
-            CardHistoryList(mode: mode, card: card, store: store)
-                .navigationTitle(mode == .transactions ? "Transactions" : "Transit Activity")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button { dismiss() } label: {
-                            Label("Done", systemImage: "checkmark")
-                        }
+            SavedCardHistoryReader(card: card) { history in
+                CardHistoryList(mode: mode, card: card, store: store, history: history)
+            }
+            .navigationTitle(mode == .transactions ? "Transactions" : "Transit Activity")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { dismiss() } label: {
+                        Label("Done", systemImage: "checkmark")
                     }
                 }
+            }
         }
     }
 }
@@ -966,6 +968,7 @@ struct CardHistoryList: View {
     let mode: QuickHistorySheet.HistoryMode
     let card: SavedCardRecord
     let store: CardWalletStore?
+    let history: TransitApplicationHistory.Histories?
     var appearance: Appearance = .sheet
     /// Passed to each row. Nil keeps the rows' own detail sheet (the Quick
     /// History sheet); the wide Cards pane presents it above its layout branch.
@@ -987,7 +990,10 @@ struct CardHistoryList: View {
 
     private var list: some View {
         List {
-            if mode == .transactions {
+            if history == nil {
+                ProgressView()
+                    .modifier(HistoryRowBackground(appearance: appearance))
+            } else if mode == .transactions {
                 transactionsSection
             } else {
                 transitSection
@@ -997,13 +1003,13 @@ struct CardHistoryList: View {
 
     private var transactionsSection: some View {
         Section {
-            let sorted = sortTransactionsByRecency(card.transactions)
+            let sorted = (history?.transactions ?? [])
                 .filter { tx in tx.rawData.map { !pendingDeletions.contains($0) } ?? true }
             if sorted.isEmpty {
                 Text("No records found").foregroundStyle(.secondary)
                     .modifier(HistoryRowBackground(appearance: appearance))
             } else {
-                ForEach(sorted, id: \.stableID) { tx in
+                ForEach(sorted) { tx in
                     TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card, onOpenDetails: onOpenDetails)
                         .padding(.vertical, 4)
                         .modifier(HistoryRowBackground(appearance: appearance))
@@ -1024,13 +1030,13 @@ struct CardHistoryList: View {
 
     private var transitSection: some View {
         Section {
-            let sorted = sortTransactionsByRecency(card.transitHistory)
+            let sorted = (history?.transit ?? [])
                 .filter { tx in tx.rawData.map { !pendingDeletions.contains($0) } ?? true }
             if sorted.isEmpty {
                 Text("No records found").foregroundStyle(.secondary)
                     .modifier(HistoryRowBackground(appearance: appearance))
             } else {
-                ForEach(sorted, id: \.stableID) { tx in
+                ForEach(sorted) { tx in
                     TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card, onOpenDetails: onOpenDetails)
                         .padding(.vertical, 4)
                         .modifier(HistoryRowBackground(appearance: appearance))

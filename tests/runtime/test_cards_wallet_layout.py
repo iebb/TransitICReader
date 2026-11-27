@@ -208,7 +208,7 @@ class CardsWalletLayoutTests(unittest.TestCase):
             self.assertIn(f'"{key}" = ', self.strings)
 
     def test_history_list_is_shared_by_sheet_and_pane(self):
-        self.assertIn("CardHistoryList(mode: mode, card: card, store: store)", self.sheet)
+        self.assertIn("CardHistoryList(mode: mode, card: card, store: store, history: history)", self.sheet)
         self.assertIn("NavigationStack {", self.sheet)
         self.assertIn('Label("Done", systemImage: "checkmark")', self.sheet)
         self.assertIn('.navigationTitle(mode == .transactions ? "Transactions" : "Transit Activity")', self.sheet)
@@ -216,7 +216,10 @@ class CardsWalletLayoutTests(unittest.TestCase):
             self.assertNotIn(moved, self.sheet)
         shared = self.history_list
         self.assertIn("@State private var pendingDeletions: Set<String> = []", shared)
-        self.assertEqual(shared.count("sortTransactionsByRecency("), 2)
+        self.assertIn("SavedCardHistoryReader(card: card)", self.sheet)
+        self.assertIn("SavedCardHistoryReader(card: card)", self.pane)
+        self.assertNotIn("sortTransactionsByRecency(", shared)
+        self.assertEqual(shared.count("ForEach(sorted)"), 2)
         self.assertEqual(shared.count("pendingDeletions.insert(rawData)"), 2)
         self.assertEqual(shared.count(".swipeActions(edge: .trailing, allowsFullSwipe: false)"), 2)
         self.assertEqual(shared.count(
@@ -231,6 +234,14 @@ class CardsWalletLayoutTests(unittest.TestCase):
         sheet_look = between(shared, "case .sheet:", "case .pane:")
         self.assertEqual(sheet_look.strip(), "list")
         self.assertIn(".listRowBackground(Color(uiColor: .secondarySystemBackground))", shared)
+
+    def test_saved_card_body_reads_only_history_for_current_input(self):
+        wallet = (ROOT / "ios/CardBal/Views/WalletCardView.swift").read_text()
+        self.assertNotIn("card.transactions", wallet)
+        self.assertNotIn("card.transitHistory", wallet)
+        self.assertIn(".task(id: input)", wallet)
+        self.assertIn("loaded?.input == input", wallet)
+        self.assertIn("!Task.isCancelled, requestID == request", wallet)
 
     def test_row_detail_callback_defaults_to_the_rows_own_sheet(self):
         row = self.row

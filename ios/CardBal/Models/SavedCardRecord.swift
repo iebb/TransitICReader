@@ -196,17 +196,17 @@ struct SavedCardRecord: Codable, Hashable, Identifiable {
 
 
     var transactions: [TransitTransaction] {
-        if !applicationSnapshots.isEmpty { return TransitApplicationHistory.decode(applicationSnapshots, kind: .transactions) }
-        return rawTransactions.enumerated().compactMap { idx, hex in
-            TransactionDecoderRegistry.decode(raw: hex, family: cardFamily, technology: technology, context: rawTransactions, at: idx, kind: .transactions)
-        }
+        let apps = applicationSnapshots
+        if !apps.isEmpty { return TransitApplicationHistory.decode(apps, kind: .transactions) }
+        return TransactionDecoderRegistry.decodeHistory(rawTransactions, family: cardFamily, technology: technology,
+                                                        kind: .transactions)
     }
 
     var transitHistory: [TransitTransaction] {
-        if !applicationSnapshots.isEmpty { return TransitApplicationHistory.decode(applicationSnapshots, kind: .transit) }
-        return rawTransitHistory.enumerated().compactMap { idx, hex in
-            TransactionDecoderRegistry.decode(raw: hex, family: cardFamily, technology: technology, context: rawTransitHistory, at: idx, kind: .transit, relatedContext: rawTransactions)
-        }
+        let apps = applicationSnapshots
+        if !apps.isEmpty { return TransitApplicationHistory.decode(apps, kind: .transit) }
+        return TransactionDecoderRegistry.decodeHistory(rawTransitHistory, family: cardFamily, technology: technology,
+                                                        kind: .transit, relatedRows: rawTransactions)
     }
 
     var unifiedRecentTransactions: [TransitTransaction] {
@@ -559,6 +559,49 @@ struct SavedCardRecord: Codable, Hashable, Identifiable {
             remainder.removeFirst(count)
         }
         return groups.joined(separator: " ")
+    }
+}
+
+/// A value snapshot, independent of the wallet store and UI. Cosmetic edits
+/// and card reordering don't invalidate decoded history.
+struct SavedCardHistoryInput: Equatable, Sendable {
+    private let card: SavedCardRecord
+
+    init(card: SavedCardRecord) { self.card = card }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        let a = lhs.card, b = rhs.card
+        return a.id == b.id && a.cardFamily == b.cardFamily && a.technology == b.technology
+            && a.selectedAID == b.selectedAID && a.systemCode == b.systemCode
+            && a.rawTransactions == b.rawTransactions && a.rawTransitHistory == b.rawTransitHistory
+            && a.applications == b.applications
+    }
+
+    func load() async -> TransitApplicationHistory.Histories? {
+        // A structured child runs the synchronous codecs off the UI actor and
+        // inherits cancellation from the view's task.
+        await withTaskGroup(of: TransitApplicationHistory.Histories?.self) { group in
+            group.addTask { [card] in
+                guard !Task.isCancelled else { return nil }
+                let apps = card.applicationSnapshots
+                let result: TransitApplicationHistory.Histories
+                if !apps.isEmpty {
+                    result = TransitApplicationHistory.decodeBoth(apps, isCancelled: { Task.isCancelled })
+                } else {
+                    let transactions = TransactionDecoderRegistry.decodeHistory(card.rawTransactions,
+                        family: card.cardFamily, technology: card.technology, kind: .transactions,
+                        isCancelled: { Task.isCancelled })
+                    let transit = TransactionDecoderRegistry.decodeHistory(card.rawTransitHistory,
+                        family: card.cardFamily, technology: card.technology, kind: .transit,
+                        relatedRows: card.rawTransactions, isCancelled: { Task.isCancelled })
+                    guard !Task.isCancelled else { return nil }
+                    result = .init(transactions: sortTransactionsByRecency(transactions),
+                                   transit: sortTransactionsByRecency(transit))
+                }
+                return Task.isCancelled ? nil : result
+            }
+            return await group.next() ?? nil
+        }
     }
 }
 
