@@ -1148,9 +1148,9 @@ private struct CardHistoryPane: View {
     let openDetails: (TransitTransaction) -> Void
 
     var body: some View {
-        SavedCardHistoryReader(card: card) { history in
-            if let history {
-                content(history: history)
+        SavedCardHistoryReader(card: card, retainsPrevious: true) { snapshot in
+            if let snapshot {
+                content(snapshot: snapshot)
             } else {
                 ProgressView()
             }
@@ -1160,32 +1160,41 @@ private struct CardHistoryPane: View {
     }
 
     @ViewBuilder
-    private func content(history: TransitApplicationHistory.Histories) -> some View {
-        let hasTransactions = !history.transactions.isEmpty
-        let hasTransit = !history.transit.isEmpty
-        if hasTransactions || hasTransit {
-            VStack(spacing: 0) {
-                if hasTransactions && hasTransit {
-                    modePicker(selection: resolvedMode(hasTransactions: hasTransactions, hasTransit: hasTransit))
+    private func content(snapshot: SavedCardHistorySnapshot) -> some View {
+        let hasTransactions = !snapshot.history.transactions.isEmpty
+        let hasTransit = !snapshot.history.transit.isEmpty
+        let isRefreshing = !snapshot.isCurrent(for: card)
+        Group {
+            if hasTransactions || hasTransit {
+                VStack(spacing: 0) {
+                    if hasTransactions && hasTransit {
+                        modePicker(selection: resolvedMode(hasTransactions: hasTransactions, hasTransit: hasTransit))
+                    }
+                    CardHistoryList(
+                        mode: resolvedMode(hasTransactions: hasTransactions, hasTransit: hasTransit),
+                        card: card,
+                        store: store,
+                        snapshot: snapshot,
+                        appearance: .pane,
+                        onOpenDetails: openDetails
+                    )
+                    // Under the switch, the list starts 20 points below it (the
+                    // switch's own bottom padding), not after the grouped list's
+                    // default top spacing as well.
+                    .modifier(TrimmedPaneListTop(isTrimmed: hasTransactions && hasTransit))
+                    // A newly selected card starts at the top; otherwise the list
+                    // keeps its identity through same-card refreshes and resizing.
+                    .id(card.id)
                 }
-                CardHistoryList(
-                    mode: resolvedMode(hasTransactions: hasTransactions, hasTransit: hasTransit),
-                    card: card,
-                    store: store,
-                    history: history,
-                    appearance: .pane,
-                    onOpenDetails: openDetails
-                )
-                // Under the switch, the list starts 20 points below it (the
-                // switch's own bottom padding), not after the grouped list's
-                // default top spacing as well.
-                .modifier(TrimmedPaneListTop(isTrimmed: hasTransactions && hasTransit))
-                // A newly selected card starts at the top; otherwise the list
-                // keeps its identity and scroll position through resizing.
-                .id(card.id)
+            } else {
+                emptyState
             }
-        } else {
-            emptyState
+        }
+        .overlay(alignment: .topTrailing) {
+            if isRefreshing {
+                ProgressView().controlSize(.small).padding(8)
+                    .allowsHitTesting(false)
+            }
         }
     }
 

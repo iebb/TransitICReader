@@ -534,6 +534,19 @@ final class ReplayChannel: CardCommandChannel {
             precondition(wallet.mapDataRevision == 1)
         }
 
+        // A same-card rescan can race a swipe already queued by a previous
+        // view. The production mutation rechecks the expected records in its tick.
+        let staleWallet = ClipperTestWallet()
+        let oldCard = SavedCardRecord(id: "refresh", technology: technology,
+                                      rawTransactions: [completed], rawTransitHistory: [])
+        staleWallet.cards = [oldCard]
+        staleWallet.deleteLocalRecord(cardID: oldCard.id, kind: .transactions, rawData: completed,
+                                      canDelete: { $0.rawTransactions == oldCard.rawTransactions })
+        staleWallet.cards[0].rawTransactions.append(topUp)
+        await flushWalletChanges()
+        precondition(staleWallet.cards[0].rawTransactions == [completed, topUp] && staleWallet.savedData == nil,
+                     "Stale pending delete mutated refreshed history")
+
         // Existing exact-record behavior is unchanged for refills and other
         // technologies/families, even when their bytes resemble a Clipper trip.
         for (family, technology, selected, records) in [

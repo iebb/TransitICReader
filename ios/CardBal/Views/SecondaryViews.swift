@@ -938,8 +938,8 @@ struct QuickHistorySheet: View {
 
     var body: some View {
         NavigationStack {
-            SavedCardHistoryReader(card: card) { history in
-                CardHistoryList(mode: mode, card: card, store: store, history: history)
+            SavedCardHistoryReader(card: card) { snapshot in
+                CardHistoryList(mode: mode, card: card, store: store, snapshot: snapshot)
             }
             .navigationTitle(mode == .transactions ? "Transactions" : "Transit Activity")
             .navigationBarTitleDisplayMode(.inline)
@@ -968,12 +968,37 @@ struct CardHistoryList: View {
     let mode: QuickHistorySheet.HistoryMode
     let card: SavedCardRecord
     let store: CardWalletStore?
-    let history: TransitApplicationHistory.Histories?
+    let snapshot: SavedCardHistorySnapshot?
     var appearance: Appearance = .sheet
     /// Passed to each row. Nil keeps the rows' own detail sheet (the Quick
     /// History sheet); the wide Cards pane presents it above its layout branch.
     var onOpenDetails: ((TransitTransaction) -> Void)? = nil
     @State private var pendingDeletions: Set<String> = []
+
+    private var rowsAreCurrent: Bool { snapshot?.isCurrent(for: card) == true }
+
+    private func delete(_ transaction: TransitTransaction, kind: RawHistoryKind, rawData: String,
+                        from store: CardWalletStore) {
+        guard rowsAreCurrent, let snapshot else { return }
+        let checkCurrent = appearance == .pane
+        if checkCurrent {
+            guard let latest = store.card(withID: card.id), snapshot.isCurrent(for: latest) else { return }
+        }
+        pendingDeletions.insert(rawData)
+        // Recheck at the deferred mutation too, in case the wallet changes
+        // after the swipe action has already been accepted.
+        store.deleteLocalRecord(cardID: card.id, kind: kind, rawData: rawData, sourceRecordIDs: transaction.sourceRecordIDs,
+                                canDelete: { !checkCurrent || snapshot.isCurrent(for: $0) })
+    }
+
+    private var checkedOpenDetails: ((TransitTransaction) -> Void)? {
+        guard let onOpenDetails else { return nil }
+        return { transaction in
+            guard rowsAreCurrent, let latest = store?.card(withID: card.id),
+                  snapshot?.isCurrent(for: latest) == true else { return }
+            onOpenDetails(transaction)
+        }
+    }
 
     @ViewBuilder
     var body: some View {
@@ -990,61 +1015,41 @@ struct CardHistoryList: View {
 
     private var list: some View {
         List {
-            if history == nil {
+            if snapshot == nil {
                 ProgressView()
                     .modifier(HistoryRowBackground(appearance: appearance))
             } else if mode == .transactions {
-                transactionsSection
+                historySection(snapshot?.history.transactions ?? [], kind: .transactions)
             } else {
-                transitSection
+                historySection(snapshot?.history.transit ?? [], kind: .transit)
             }
+        }
+        .onChange(of: snapshot?.input) { _ in
+            // Pending masks belong to the old decoded rows, not a new result
+            // that may still contain a legitimate duplicate of the same raw row.
+            if appearance == .pane { pendingDeletions.removeAll() }
         }
     }
 
-    private var transactionsSection: some View {
-        Section {
-            let sorted = (history?.transactions ?? [])
-                .filter { tx in tx.rawData.map { !pendingDeletions.contains($0) } ?? true }
-            if sorted.isEmpty {
+    private func historySection(_ transactions: [TransitTransaction], kind: RawHistoryKind) -> some View {
+        let canInteract = rowsAreCurrent
+        let openDetails = checkedOpenDetails
+        return Section {
+            let rows = SavedCardHistoryRow.visible(transactions, hiding: pendingDeletions)
+            if rows.isEmpty {
                 Text("No records found").foregroundStyle(.secondary)
                     .modifier(HistoryRowBackground(appearance: appearance))
             } else {
-                ForEach(sorted) { tx in
-                    TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card, onOpenDetails: onOpenDetails)
+                ForEach(rows) { row in
+                    let tx = row.transaction
+                    TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card, onOpenDetails: openDetails)
                         .padding(.vertical, 4)
                         .modifier(HistoryRowBackground(appearance: appearance))
+                        .disabled(!canInteract)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if let rawData = tx.rawData, let store {
+                            if canInteract, let rawData = tx.rawData, let store {
                                 Button(role: .destructive) {
-                                    pendingDeletions.insert(rawData)
-                                    store.deleteLocalRecord(cardID: card.id, kind: .transactions, rawData: rawData, sourceRecordIDs: tx.sourceRecordIDs)
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                        }
-                }
-            }
-        }
-    }
-
-    private var transitSection: some View {
-        Section {
-            let sorted = (history?.transit ?? [])
-                .filter { tx in tx.rawData.map { !pendingDeletions.contains($0) } ?? true }
-            if sorted.isEmpty {
-                Text("No records found").foregroundStyle(.secondary)
-                    .modifier(HistoryRowBackground(appearance: appearance))
-            } else {
-                ForEach(sorted) { tx in
-                    TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card, onOpenDetails: onOpenDetails)
-                        .padding(.vertical, 4)
-                        .modifier(HistoryRowBackground(appearance: appearance))
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if let rawData = tx.rawData, let store {
-                                Button(role: .destructive) {
-                                    pendingDeletions.insert(rawData)
-                                    store.deleteLocalRecord(cardID: card.id, kind: .transit, rawData: rawData, sourceRecordIDs: tx.sourceRecordIDs)
+                                    delete(tx, kind: kind, rawData: rawData, from: store)
                                 } label: {
                                     Label("Delete", systemImage: "trash")
                                 }

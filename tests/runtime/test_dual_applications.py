@@ -284,8 +284,26 @@ func testSavedWalletHistory(purchase: Data, travel: Data) async {
     check(raw.transactions.map(\.recordNumber) == [3, 1], "Raw filtering, positions, or recency ordering changed")
     check(raw.transit.count == count && raw.transit.first?.recordNumber == count,
           "Large raw ride history lost rows or order")
+    let displayed = SavedCardHistorySnapshot(input: rawInput, history: raw)
+    check(displayed.isCurrent(for: saved), "Latest rows were not actionable")
+    let ids = SavedCardHistoryRow.visible(raw.transactions, hiding: []).map(\.id)
+    check(Set(ids).count == 2, "Duplicate raw purchases share a list ID")
+    let pending = SavedCardHistoryRow.visible(raw.transit + raw.transactions, hiding: [travel.hexString])
+    check(pending.map(\.id) == ids, "Pending deletes were not masked or shifted unrelated duplicate IDs")
+
     saved.rawTransitHistory.removeLast()
-    check(SavedCardHistoryInput(card: saved) != rawInput, "Deleted raw history reused stale rows")
+    let refreshedInput = SavedCardHistoryInput(card: saved)
+    check(!displayed.isCurrent(for: saved), "Deleted raw history remained actionable")
+    check(displayed.canDisplay(for: refreshedInput, retainingPrevious: true), "Same-card refresh dropped its list")
+    check(!displayed.canDisplay(for: refreshedInput, retainingPrevious: false), "Opt-out views showed old rows")
+    let refreshed = await refreshedInput.load()!
+    check(SavedCardHistorySnapshot(input: refreshedInput, history: refreshed).isCurrent(for: saved),
+          "New input did not supersede the retained snapshot")
+    check(SavedCardHistoryRow.visible(refreshed.transactions, hiding: []).map(\.id) == ids,
+          "Fresh decoding changed unchanged duplicate IDs")
+    saved.id = "different-card"
+    check(!displayed.canDisplay(for: SavedCardHistoryInput(card: saved), retainingPrevious: true),
+          "Retained rows escaped to a different card")
 
     let canceled = await Task.detached {
         withUnsafeCurrentTask { $0?.cancel() }

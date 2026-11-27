@@ -208,7 +208,7 @@ class CardsWalletLayoutTests(unittest.TestCase):
             self.assertIn(f'"{key}" = ', self.strings)
 
     def test_history_list_is_shared_by_sheet_and_pane(self):
-        self.assertIn("CardHistoryList(mode: mode, card: card, store: store, history: history)", self.sheet)
+        self.assertIn("CardHistoryList(mode: mode, card: card, store: store, snapshot: snapshot)", self.sheet)
         self.assertIn("NavigationStack {", self.sheet)
         self.assertIn('Label("Done", systemImage: "checkmark")', self.sheet)
         self.assertIn('.navigationTitle(mode == .transactions ? "Transactions" : "Transit Activity")', self.sheet)
@@ -217,14 +217,12 @@ class CardsWalletLayoutTests(unittest.TestCase):
         shared = self.history_list
         self.assertIn("@State private var pendingDeletions: Set<String> = []", shared)
         self.assertIn("SavedCardHistoryReader(card: card)", self.sheet)
-        self.assertIn("SavedCardHistoryReader(card: card)", self.pane)
+        self.assertIn("SavedCardHistoryReader(card: card, retainsPrevious: true)", self.pane)
         self.assertNotIn("sortTransactionsByRecency(", shared)
-        self.assertEqual(shared.count("ForEach(sorted)"), 2)
-        self.assertEqual(shared.count("pendingDeletions.insert(rawData)"), 2)
-        self.assertEqual(shared.count(".swipeActions(edge: .trailing, allowsFullSwipe: false)"), 2)
-        self.assertEqual(shared.count(
-            "TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card, onOpenDetails: onOpenDetails)"
-        ), 2)
+        self.assertIn("ForEach(rows)", shared)
+        self.assertIn("pendingDeletions.insert(rawData)", shared)
+        self.assertIn(".swipeActions(edge: .trailing, allowsFullSwipe: false)", shared)
+        self.assertIn("TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card, onOpenDetails: openDetails)", shared)
         self.assertIn("kind: .transactions", shared)
         self.assertIn("kind: .transit", shared)
         self.assertIn("var appearance: Appearance = .sheet", shared)
@@ -235,12 +233,25 @@ class CardsWalletLayoutTests(unittest.TestCase):
         self.assertEqual(sheet_look.strip(), "list")
         self.assertIn(".listRowBackground(Color(uiColor: .secondarySystemBackground))", shared)
 
-    def test_saved_card_body_reads_only_history_for_current_input(self):
+    def test_wide_history_refresh_keeps_existing_list_and_disables_stale_actions(self):
+        refresh = between(self.pane, ".overlay(alignment: .topTrailing)", "/// Picker")
+        self.assertIn("if isRefreshing", refresh)
+        self.assertIn("ProgressView()", refresh)
+        self.assertNotIn("CardHistoryList(", refresh)
+        shared = self.history_list
+        self.assertIn(".disabled(!canInteract)", shared)
+        self.assertIn("if canInteract, let rawData", shared)
+        self.assertIn("canDelete: { !checkCurrent || snapshot.isCurrent(for: $0) }", shared)
+        self.assertIn("SavedCardHistoryRow.visible(transactions, hiding: pendingDeletions)", shared)
+        self.assertIn(".onChange(of: snapshot?.input)", shared)
+
+    def test_saved_card_body_only_retains_same_card_history(self):
         wallet = (ROOT / "ios/CardBal/Views/WalletCardView.swift").read_text()
         self.assertNotIn("card.transactions", wallet)
         self.assertNotIn("card.transitHistory", wallet)
         self.assertIn(".task(id: input)", wallet)
-        self.assertIn("loaded?.input == input", wallet)
+        self.assertIn("canDisplay(for: requested, retainingPrevious: retainsPrevious)", wallet)
+        self.assertIn("SavedCardHistoryReader(card: card, retainsPrevious: true)", wallet)
         self.assertIn("!Task.isCancelled, requestID == request", wallet)
 
     def test_row_detail_callback_defaults_to_the_rows_own_sheet(self):

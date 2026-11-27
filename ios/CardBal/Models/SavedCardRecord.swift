@@ -569,6 +569,8 @@ struct SavedCardHistoryInput: Equatable, Sendable {
 
     init(card: SavedCardRecord) { self.card = card }
 
+    var cardID: String { card.id }
+
     static func == (lhs: Self, rhs: Self) -> Bool {
         let a = lhs.card, b = rhs.card
         return a.id == b.id && a.cardFamily == b.cardFamily && a.technology == b.technology
@@ -601,6 +603,41 @@ struct SavedCardHistoryInput: Equatable, Sendable {
                 return Task.isCancelled ? nil : result
             }
             return await group.next() ?? nil
+        }
+    }
+}
+
+struct SavedCardHistorySnapshot {
+    let input: SavedCardHistoryInput
+    let history: TransitApplicationHistory.Histories
+
+    func isCurrent(for card: SavedCardRecord) -> Bool {
+        input == SavedCardHistoryInput(card: card)
+    }
+
+    func canDisplay(for requested: SavedCardHistoryInput, retainingPrevious: Bool) -> Bool {
+        input == requested || (retainingPrevious && input.cardID == requested.cardID)
+    }
+}
+
+/// Occurrences are numbered before masking, so hiding a pending deletion or
+/// refreshing unrelated rows does not change the IDs of surviving duplicates.
+struct SavedCardHistoryRow: Identifiable {
+    struct ID: Hashable {
+        let record: String
+        let occurrence: Int
+    }
+    let id: ID
+    let transaction: TransitTransaction
+
+    static func visible(_ transactions: [TransitTransaction], hiding pendingDeletions: Set<String>) -> [Self] {
+        var occurrences: [String: Int] = [:]
+        return transactions.compactMap { transaction in
+            let record = transaction.stableID
+            let occurrence = occurrences[record, default: 0]
+            occurrences[record] = occurrence + 1
+            if let raw = transaction.rawData, pendingDeletions.contains(raw) { return nil }
+            return Self(id: ID(record: record, occurrence: occurrence), transaction: transaction)
         }
     }
 }

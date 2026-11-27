@@ -31,8 +31,8 @@ struct SavedCardDetailView: View {
     }
 
     private func detailContent(card: SavedCardRecord) -> some View {
-        SavedCardHistoryReader(card: card, isEnabled: viewSelection != .settings) { history in
-            cardDetailList(card: card, history: history)
+        SavedCardHistoryReader(card: card, isEnabled: viewSelection != .settings) { snapshot in
+            cardDetailList(card: card, history: snapshot?.history)
         }
         .navigationTitle(card.localizedDisplayTitle)
     }
