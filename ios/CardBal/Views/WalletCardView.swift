@@ -40,24 +40,28 @@ struct WalletCardHistoryCountScope<Content: View>: View {
     }
 }
 
-/// Retains the decoded result across body updates, but never shows a result
-/// for a different card or an older set of raw records.
+/// Keeps the latest result. Only opt-in views can retain an older result
+/// while the same card refreshes; a different card never gets those rows.
 struct SavedCardHistoryReader<Content: View>: View {
     let card: SavedCardRecord
     var isEnabled = true
-    @ViewBuilder let content: (TransitApplicationHistory.Histories?) -> Content
-    @State private var loaded: (input: SavedCardHistoryInput, history: TransitApplicationHistory.Histories)?
+    var retainsPrevious = false
+    @ViewBuilder let content: (SavedCardHistorySnapshot?) -> Content
+    @State private var loaded: SavedCardHistorySnapshot?
     @State private var requestID: UUID?
 
     var body: some View {
         let input = isEnabled ? SavedCardHistoryInput(card: card) : nil
-        content(loaded?.input == input ? loaded?.history : nil)
+        let shown = input.flatMap { requested in
+            loaded.flatMap { $0.canDisplay(for: requested, retainingPrevious: retainsPrevious) ? $0 : nil }
+        }
+        content(shown)
             .task(id: input) { @MainActor in
                 guard !Task.isCancelled, let input, loaded?.input != input else { return }
                 let request = UUID()
                 requestID = request
                 guard let history = await input.load(), !Task.isCancelled, requestID == request else { return }
-                loaded = (input, history)
+                loaded = SavedCardHistorySnapshot(input: input, history: history)
             }
     }
 }

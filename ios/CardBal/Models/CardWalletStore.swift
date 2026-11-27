@@ -299,11 +299,12 @@ class CardWalletStore: ObservableObject {
         }.map(\.raw)
     }
 
-    func deleteLocalRecord(cardID: String, kind: RawHistoryKind, rawData: String, sourceRecordIDs: [String]? = nil) {
+    func deleteLocalRecord(cardID: String, kind: RawHistoryKind, rawData: String, sourceRecordIDs: [String]? = nil,
+                           canDelete: @escaping (SavedCardRecord) -> Bool = { _ in true }) {
         // Defer the mutation to the next run loop tick so SwiftUI's swipe-to-delete
         // animation can complete before the @Published change triggers a re-render.
         DispatchQueue.main.async { [self] in
-            guard let index = cards.firstIndex(where: { $0.id == cardID }) else { return }
+            guard let index = cards.firstIndex(where: { $0.id == cardID }), canDelete(cards[index]) else { return }
             if var apps = cards[index].applications {
                 let evidence = Set(sourceRecordIDs ?? [])
                 for appIndex in apps.indices {

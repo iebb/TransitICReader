@@ -1174,8 +1174,8 @@ private struct CardHistoryPane: View {
             }
             let displayedMode = counts == nil && previousMode?.cardID == card.id ? previousMode : readyMode
             // Counts choose the mode and picker; the list's rows decode off the UI actor.
-            SavedCardHistoryReader(card: card) { history in
-                content(displayedMode: displayedMode, pending: counts == nil, history: history)
+            SavedCardHistoryReader(card: card, retainsPrevious: true) { snapshot in
+                content(displayedMode: displayedMode, pending: counts == nil, snapshot: snapshot)
             }
             .onChange(of: card.id) { _ in previousMode = readyMode }
             .onChange(of: counts) { value in
@@ -1194,27 +1194,38 @@ private struct CardHistoryPane: View {
 
     @ViewBuilder
     private func content(displayedMode: PaneMode?, pending: Bool,
-                         history: TransitApplicationHistory.Histories?) -> some View {
-        if let displayedMode {
-            VStack(spacing: 0) {
-                if !pending && displayedMode.hasPicker {
-                    modePicker(selection: displayedMode.mode)
+                         snapshot: SavedCardHistorySnapshot?) -> some View {
+        // Rows retained from this card's previous history stay mounted, with
+        // their actions disabled, until the new rows arrive.
+        let isRefreshing = snapshot.map { !$0.isCurrent(for: card) } ?? false
+        Group {
+            if let displayedMode {
+                VStack(spacing: 0) {
+                    if !pending && displayedMode.hasPicker {
+                        modePicker(selection: displayedMode.mode)
+                    }
+                    CardHistoryList(
+                        mode: displayedMode.mode,
+                        card: card,
+                        store: store,
+                        snapshot: snapshot,
+                        appearance: .pane,
+                        onOpenDetails: openDetails
+                    )
+                    .modifier(TrimmedPaneListTop(isTrimmed: displayedMode.hasPicker))
+                    .id(card.id)
                 }
-                CardHistoryList(
-                    mode: displayedMode.mode,
-                    card: card,
-                    store: store,
-                    history: history,
-                    appearance: .pane,
-                    onOpenDetails: openDetails
-                )
-                .modifier(TrimmedPaneListTop(isTrimmed: displayedMode.hasPicker))
-                .id(card.id)
+            } else if pending {
+                ProgressView()
+            } else {
+                emptyState
             }
-        } else if pending {
-            ProgressView()
-        } else {
-            emptyState
+        }
+        .overlay(alignment: .topTrailing) {
+            if isRefreshing {
+                ProgressView().controlSize(.small).padding(8)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
