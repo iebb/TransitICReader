@@ -42,6 +42,8 @@ struct QuickScanView: View {
                         ProgressView(Localizer.localize(reader.statusMessage))
                         Button("Cancel") { reader.cancelScanning() }
                             .accessibilityIdentifier("clip-cancel")
+                    } else if reader.scanReadiness == .unknown {
+                        ProgressView("Checking NFC availability…")
                     } else if reader.hasScanError {
                         Label("Couldn't Read Card", systemImage: "exclamationmark.triangle")
                             .font(.headline).accessibilityIdentifier("clip-read-error")
@@ -60,7 +62,7 @@ struct QuickScanView: View {
                                         in: RoundedRectangle(cornerRadius: 16))
                     }
                     .buttonStyle(.plain)
-                    .disabled(reader.isScanning)
+                    .disabled(reader.isScanning || reader.scanReadiness == .unknown)
                     .accessibilityIdentifier("clip-scan")
                     #if APPCLIP
                     VStack(alignment: .leading, spacing: 12) {
@@ -97,6 +99,7 @@ struct QuickScanView: View {
             } message: {
                 Text("Card scanning isn't available right now. Try again later.")
             }
+            .task { await reader.prepareBuiltInReadiness() }
             .onDisappear { reader.cancelScanning() }
             .onAppear(perform: loadPreview)
         }
@@ -198,7 +201,8 @@ struct QuickScanView: View {
         isDemo = false
         demoSnapshot = nil
         reader.clearResult()
-        guard reader.isNFCAvailable else { showsUnavailable = true; return }
+        guard reader.scanReadiness != .unknown else { return }
+        guard reader.scanReadiness == .available else { showsUnavailable = true; return }
         reader.startScanning(options: [.iso14443, .iso18092])
     }
 

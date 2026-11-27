@@ -149,8 +149,9 @@ print("PASS: deletion/relaunch, empty wallet, stale SQLite/JSON, legacy backup, 
         source = (ROOT / "ios/CardBal/ContentView.swift").read_text()
         home = source[source.index("struct ScanHomeView:"):source.index("private func bestDisplayCard")]
         self.assertIn('@AppStorage("scanOnLaunch") private var scanOnLaunch = true', home)
-        launch = home[home.index(".onAppear {"):]
-        self.assertRegex(launch, r"guard scanOnLaunch else \{ return \}.*?", )
+        launch = home[home.index("private func attemptLaunchScan()"):]
+        self.assertIn("guard scanOnLaunch,", launch)
+        self.assertIn("guard !Task.isCancelled, launchScanAllowed, scanOnLaunch,", launch)
         self.assertLess(launch.index("guard scanOnLaunch"), launch.index("reader.startScanning()"))
 
 

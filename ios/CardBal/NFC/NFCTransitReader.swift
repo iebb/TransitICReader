@@ -14,6 +14,7 @@ final class NFCTransitReader: NSObject, ObservableObject {
     @Published private(set) var latestSnapshot: TransitCardSnapshot?
     @Published private(set) var statusMessage = String(localized: "Ready to scan.")
     @Published private(set) var isScanning = false
+    @Published private(set) var builtInReadiness = BuiltInNFCReadiness.shared.state
 
     #if !APPCLIP
     var isEnhancedFeliCaDecodingEnabled = false
@@ -87,17 +88,22 @@ final class NFCTransitReader: NSObject, ObservableObject {
         !localOnly && (requiresExternalReader || (prefersExternalReader && hasConnectedExternalReader))
     }
     #endif
-    var isNFCAvailable: Bool {
+    var scanReadiness: BuiltInNFCReadiness.State {
         #if !APPCLIP
         if usesExternalReader {
-            return (try? ExternalReaderSelection.choose(preferred: selectedExternalReaderName, available: externalReaderNames)) != nil
+            let reader = try? ExternalReaderSelection.choose(preferred: selectedExternalReaderName, available: externalReaderNames)
+            return reader == nil ? .unavailable : .available
         }
         #endif
-        #if canImport(CoreNFC) && !targetEnvironment(macCatalyst)
-        return NFCTagReaderSession.readingAvailable
-        #else
-        return false
+        return builtInReadiness
+    }
+
+    func prepareBuiltInReadiness() async {
+        #if !APPCLIP
+        guard localOnly || !requiresExternalReader else { return }
         #endif
+        let resolved = await BuiltInNFCReadiness.shared.resolve()
+        if builtInReadiness != resolved { builtInReadiness = resolved }
     }
 
     func startScanning(options: CardPollingOption = [.iso18092, .iso14443, .iso15693], suzhouPIN: ChineseLocalProtocol.SuzhouPIN? = nil) {
@@ -219,18 +225,16 @@ final class NFCTransitReader: NSObject, ObservableObject {
     #if canImport(CoreNFC) && !targetEnvironment(macCatalyst)
     private func startInternalScanning(options: NFCTagReaderSession.PollingOption = [.iso18092, .iso14443, .iso15693]) {
         guard !isScanning else { return }
+        guard builtInReadiness == .available else {
+            pendingSuzhouPIN = nil
+            return
+        }
         phase = .regular
         readsCompanionProtocol = !localOnly && options.contains([.iso18092, .iso14443])
         beginScanning(options: options)
     }
 
     private func beginScanning(options: NFCTagReaderSession.PollingOption) {
-        guard isNFCAvailable else {
-            pendingSuzhouPIN = nil
-            DebugLog.shared.log("Scan", "Scan not started: NFC reading is not available")
-            updateStatus("NFC reading is not available.", kind: .error)
-            return
-        }
         let newSession: NFCTagReaderSession?
         if #available(iOS 26.4, *), phase != .regular {
             newSession = NFCTagReaderSession(configuration: dualConfiguration(), delegate: self, queue: nil)
@@ -430,6 +434,10 @@ extension NFCTransitReader: NFCTagReaderSessionDelegate {
             guard self.session === session else { return }
             DebugLog.shared.log("Scan", "Session invalidated: " + DebugLog.describe(error))
             if self.restartForCompanion {
+                guard UIApplication.shared.applicationState != .background else {
+                    self.finishPartial(session: session, alreadyInvalidated: true)
+                    return
+                }
                 self.restartForCompanion = false
                 self.session = nil
                 self.beginScanning(options: self.phase == .mainland ? [.iso14443] : [.iso18092])

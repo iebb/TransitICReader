@@ -1,5 +1,12 @@
 // Core NFC/SwiftUI adapters for exercising the production reader on macOS.
 // The RF callbacks are driven by the harness; no physical-card QA is implied.
+@MainActor
+final class UIApplication {
+    enum State { case active, background }
+    static let shared = UIApplication()
+    var applicationState: State { .active }
+}
+
 enum Color { case secondary, green, orange }
 enum StatusKind { case idle, success, error }
 protocol NFCTagReaderSessionDelegate: AnyObject {}
@@ -23,7 +30,6 @@ final class NFCTagReaderSession {
         let iso7816SelectIdentifiers: [String]
         let feliCaSystemCodes: [String]
     }
-    static let readingAvailable = true
     var alertMessage = ""
     var pollingOption: PollingOption
     var restarts = 0
