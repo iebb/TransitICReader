@@ -13,6 +13,7 @@ private enum MapBottomPanel: Equatable {
     case station(String)    // Stats bar + station detail (by point ID)
 }
 
+@MainActor
 struct RideMapView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -31,8 +32,9 @@ struct RideMapView: View {
     @State private var bottomPanel: MapBottomPanel = .collapsed
     @State private var selectedTransaction: RideMapTransactionSelection?
     @State private var loadError: String?
-    @State private var isLoading = true
-    @State private var cachedMappableCards: [SavedCardRecord] = []
+    @State private var loadedRequest: RideMapLoadKey?
+    @State private var mappability: RideMapMappability?
+    @State private var reloadGate = RideMapReloadGate<RideMapLoadResult>()
 
     init(store: CardWalletStore, initialCardID: String?, showsCardPicker: Bool) {
         self.store = store
@@ -41,41 +43,35 @@ struct RideMapView: View {
         _selectedCardID = State(initialValue: initialCardID ?? allCardsSelection)
     }
 
-    private var filteredCards: [SavedCardRecord] {
-        if selectedCardID == allCardsSelection {
-            return cachedMappableCards.isEmpty ? store.cards : cachedMappableCards
-        }
-        return store.cards.filter { $0.id == selectedCardID }
+    private var loadKey: RideMapLoadKey {
+        RideMapLoadKey(cardID: selectedCardID, revision: store.mapDataRevision)
     }
 
     var body: some View {
+        let request = loadKey
         Group {
-            if let loadError {
+            if !screenData.routes.isEmpty || !screenData.points.isEmpty {
+                mapContent
+            } else if loadedRequest != request {
+                ProgressView(String(localized: "Loading map…"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let loadError {
                 RideMapPlaceholderView(
                     title: String(localized: "Map Unavailable"),
                     message: loadError
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if isLoading {
-                ProgressView(String(localized: "Loading map…"))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if screenData.routes.isEmpty && screenData.points.isEmpty {
+            } else {
                 RideMapPlaceholderView(
                     title: String(localized: "No Mappable Trips"),
                     message: String(localized: "This card does not have enough station data to draw routes yet.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                mapContent
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: selectedCardID) {
-            await reload()
-        }
-        .task(id: store.mapDataRevision) {
-            await cacheMappableCards()
-            await reload()
+        .task(id: request) {
+            await reload(request)
         }
         .sheet(item: $selectedTransaction) { selection in
             TransactionDetailView(tx: selection.transaction, cardFamily: selection.cardFamily)
@@ -665,40 +661,35 @@ struct RideMapView: View {
         }
     }
 
-    private func cacheMappableCards() async {
-        let cards = store.cards
-        let result = await Task.detached {
-            let database = StationGraphDatabase.shared
-            guard database.isReady else { return [SavedCardRecord]() }
-            return cards.filter { card in
-                RideMapBuilder(database: database).hasMappableTrips(card: card)
+    private func reload(_ request: RideMapLoadKey) async {
+        guard request == loadKey else { return }
+        await reloadGate.run(prepare: {
+            guard request == loadKey else { return nil }
+            let cards = store.cards
+            let cached = mappability.flatMap { $0.revision == request.revision ? $0 : nil }
+            let selectedCards = request.cardsForBuild(from: cards, mappability: cached)
+            var images: [String: CGImage] = [:]
+            // Snapshot immutable image inputs on the main actor. Color sampling
+            // and route building don't need the live wallet or its image cache.
+            for name in Set(selectedCards.compactMap(\.faceImageFileName)) {
+                images[name] = store.loadFaceImage(fileName: name)?.cgImage
             }
-        }.value
-        cachedMappableCards = result
-    }
-
-    private func reload() async {
-        isLoading = true
-        let cards = filteredCards
-        let storeRef = store
-        let result: (RideMapScreenData, String?) = await Task.detached {
-            let database = StationGraphDatabase.shared
-            guard database.isReady else {
-                return (.empty, String(localized: "The bundled station database could not be loaded."))
+            let input = RideMapLoadInput(key: request, cards: cards, mappability: cached, images: images)
+            return { input.build() }
+        }, publish: { result in
+            guard request == loadKey else { return }
+            mappability = result.mappability
+            screenData = result.data
+            loadError = result.error
+            highlightedRouteID = screenData.routes.first?.id
+            selectedPointID = nil
+            withAnimation(.easeInOut(duration: 0.2)) { bottomPanel = .collapsed }
+            if !screenData.allCoordinates.isEmpty {
+                regionCommandRevision &+= 1
+                region = region(for: screenData.allCoordinates)
             }
-            let data = RideMapBuilder(database: database).build(cards: cards, store: storeRef)
-            return (data, nil)
-        }.value
-        screenData = result.0
-        loadError = result.1
-        highlightedRouteID = screenData.routes.first?.id
-        selectedPointID = nil
-        withAnimation(.easeInOut(duration: 0.2)) { bottomPanel = .collapsed }
-        if !screenData.allCoordinates.isEmpty {
-            regionCommandRevision &+= 1
-            region = region(for: screenData.allCoordinates)
-        }
-        isLoading = false
+            loadedRequest = request
+        })
     }
 
     private func region(for coordinates: [CLLocationCoordinate2D]) -> MKCoordinateRegion {
@@ -729,6 +720,106 @@ struct RideMapView: View {
             coordinate.longitude >= region.center.longitude - lonDelta &&
             coordinate.longitude <= region.center.longitude + lonDelta
     }
+}
+
+// MARK: - Reload
+
+/// One worker per mounted map. A replacement cancels and drains the old worker
+/// before snapshotting input; queued replacements do not start detached work.
+@MainActor
+private final class RideMapReloadGate<Output: Sendable> {
+    private var generation = 0
+    private var active: Task<Output?, Never>?
+
+    func run(
+        prepare: () -> (@Sendable () -> Output?)?,
+        publish: (Output) -> Void
+    ) async {
+        guard !Task.isCancelled else { return }
+        generation &+= 1
+        let request = generation
+        if let active {
+            active.cancel()
+            _ = await active.value
+        }
+        guard request == generation else { return }
+        active = nil
+        guard !Task.isCancelled, let build = prepare() else { return }
+
+        let worker = Task.detached(priority: .userInitiated) {
+            guard !Task.isCancelled else { return nil as Output? }
+            return build()
+        }
+        active = worker
+        let result = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        guard request == generation else { return }
+        active = nil
+        guard !Task.isCancelled, let result else { return }
+        publish(result)
+    }
+}
+
+private struct RideMapLoadKey: Equatable, Sendable {
+    let cardID: String
+    let revision: Int
+
+    func cardsForBuild(from cards: [SavedCardRecord], mappability: RideMapMappability?) -> [SavedCardRecord] {
+        if cardID != allCardsSelection {
+            return cards.filter { $0.id == cardID }
+        }
+        guard let ids = mappability?.cardIDs, !ids.isEmpty else { return cards }
+        return cards.filter { ids.contains($0.id) }
+    }
+}
+
+private struct RideMapMappability: Sendable {
+    let revision: Int
+    let cardIDs: Set<String>
+}
+
+private struct RideMapLoadInput: Sendable {
+    let key: RideMapLoadKey
+    let cards: [SavedCardRecord]
+    let mappability: RideMapMappability?
+    let images: [String: CGImage]
+
+    func build() -> RideMapLoadResult? {
+        let database = StationGraphDatabase.shared
+        guard !Task.isCancelled else { return nil }
+        guard database.isReady else {
+            return RideMapLoadResult(
+                data: .empty, mappability: nil,
+                error: String(localized: "The bundled station database could not be loaded.")
+            )
+        }
+        let builder = RideMapBuilder(database: database)
+        let resolved: RideMapMappability
+        if let mappability {
+            resolved = mappability
+        } else {
+            var ids = Set<String>()
+            for card in cards {
+                guard !Task.isCancelled else { return nil }
+                if builder.hasMappableTrips(card: card) {
+                    ids.insert(card.id)
+                }
+            }
+            resolved = RideMapMappability(revision: key.revision, cardIDs: ids)
+        }
+        let selectedCards = key.cardsForBuild(from: cards, mappability: resolved)
+        guard let data = builder.build(cards: selectedCards, images: images) else { return nil }
+        return RideMapLoadResult(data: data, mappability: resolved, error: nil)
+    }
+}
+
+private struct RideMapLoadResult: Sendable {
+    let data: RideMapScreenData
+    let mappability: RideMapMappability?
+    let error: String?
 }
 
 // MARK: - Placeholder
@@ -848,11 +939,21 @@ private struct RideMapRepresentable: UIViewRepresentable {
 
         // Diff-based annotation updates
         let existingAnnotations = Set(mapView.annotations.compactMap { ($0 as? RideMapAnnotation)?.id })
-        let newPointIDs = Set(points.map(\.id))
+        let pointsByID = Dictionary(uniqueKeysWithValues: points.map { ($0.id, $0) })
 
+        // The map now survives reloads. Refresh surviving stations instead of
+        // relying on a new MKMapView to pick up their counts and colors.
         let toRemove = mapView.annotations.filter {
-            guard let a = $0 as? RideMapAnnotation else { return false }
-            return !newPointIDs.contains(a.id)
+            guard let annotation = $0 as? RideMapAnnotation else { return false }
+            guard let point = pointsByID[annotation.id] else { return true }
+            if annotation.count != point.count || annotation.color != point.color {
+                annotation.count = point.count
+                annotation.color = point.color
+                if let view = mapView.view(for: annotation) as? RideMapAnnotationView {
+                    view.updateMarker(for: annotation)
+                }
+            }
+            return false
         }
         let toAdd = points.filter { !existingAnnotations.contains($0.id) }.map(RideMapAnnotation.init)
 
@@ -885,6 +986,7 @@ private struct RideMapRepresentable: UIViewRepresentable {
             if let renderer = mapView.renderer(for: polyline) as? MKPolylineRenderer {
                 let routeID = polyline.title ?? ""
                 let style = Coordinator.routeStyle(routeID: routeID, highlightedRouteID: highlightedRouteID)
+                renderer.strokeColor = coordinator.routeColors[routeID] ?? .systemBlue
                 renderer.lineWidth = style.width
                 renderer.alpha = style.alpha
                 renderer.setNeedsDisplay()
@@ -907,6 +1009,10 @@ private struct RideMapRepresentable: UIViewRepresentable {
            !mapView.selectedAnnotations.contains(where: { ($0 as? RideMapAnnotation)?.id == selectedPointID }),
            let annotation = mapView.annotations.first(where: { ($0 as? RideMapAnnotation)?.id == selectedPointID }) {
             mapView.selectAnnotation(annotation, animated: false)
+        } else if selectedPointID == nil {
+            for annotation in mapView.selectedAnnotations where annotation is RideMapAnnotation {
+                mapView.deselectAnnotation(annotation, animated: false)
+            }
         }
         coordinator.updateLabelVisibility(on: mapView)
     }
@@ -1002,8 +1108,7 @@ private struct RideMapRepresentable: UIViewRepresentable {
             let view = (mapView.dequeueReusableAnnotationView(withIdentifier: RideMapAnnotationView.reuseIdentifier) as? RideMapAnnotationView)
                 ?? RideMapAnnotationView(annotation: annotation, reuseIdentifier: RideMapAnnotationView.reuseIdentifier)
             view.annotation = annotation
-            view.glyphText = annotation.count > 1 ? "\(annotation.count)" : nil
-            view.markerTintColor = UIColor(annotation.color)
+            view.updateMarker(for: annotation)
             view.titleVisibility = .adaptive
             view.subtitleVisibility = .hidden
             view.clusteringIdentifier = RideMapAnnotationView.clusterIdentifier
@@ -1076,6 +1181,11 @@ private struct RideMapRepresentable: UIViewRepresentable {
 private final class RideMapAnnotationView: MKMarkerAnnotationView {
     static let reuseIdentifier = "RideMapPoint"
     static let clusterIdentifier = "RideMapCluster"
+
+    func updateMarker(for annotation: RideMapAnnotation) {
+        glyphText = annotation.count > 1 ? "\(annotation.count)" : nil
+        markerTintColor = UIColor(annotation.color)
+    }
 }
 
 private final class RideMapClusterAnnotationView: MKMarkerAnnotationView {
@@ -1086,9 +1196,8 @@ private final class RideMapAnnotation: NSObject, MKAnnotation {
     let id: String
     let coordinate: CLLocationCoordinate2D
     let title: String?
-    let count: Int
-    let color: Color
-    let hits: [RideMapPointHit]
+    var count: Int
+    var color: Color
 
     init(point: RideMapPoint) {
         id = point.id
@@ -1096,13 +1205,12 @@ private final class RideMapAnnotation: NSObject, MKAnnotation {
         title = point.stationName
         count = point.count
         color = point.color
-        hits = point.hits
     }
 }
 
 // MARK: - Data Models
 
-private struct RideMapScreenData {
+private struct RideMapScreenData: Sendable {
     let points: [RideMapPoint]
     let routes: [RideMapRoute]
 
@@ -1113,7 +1221,7 @@ private struct RideMapScreenData {
     }
 }
 
-private struct RideMapPoint: Identifiable {
+private struct RideMapPoint: Identifiable, Sendable {
     let id: String
     let stationName: String
     let coordinate: CLLocationCoordinate2D
@@ -1122,7 +1230,7 @@ private struct RideMapPoint: Identifiable {
     let hits: [RideMapPointHit]
 }
 
-private struct RideMapPointHit: Identifiable {
+private struct RideMapPointHit: Identifiable, Sendable {
     let id: String
     let cardID: String
     let cardTitle: String
@@ -1137,7 +1245,7 @@ private struct RideMapTransactionSelection: Identifiable {
     let cardFamily: String
 }
 
-private struct RideMapRoute: Identifiable {
+private struct RideMapRoute: Identifiable, Sendable {
     let id: String
     let cardID: String
     let cardTitle: String
@@ -1647,21 +1755,23 @@ private struct RideMapBuilder {
         }
     }
 
-    func build(cards: [SavedCardRecord], store: CardWalletStore? = nil) -> RideMapScreenData {
+    func build(cards: [SavedCardRecord], images: [String: CGImage]) -> RideMapScreenData? {
         var pointCounts: [String: (station: StationGraphStation, count: Int, color: Color, hits: [RideMapPointHit])] = [:]
         var routes: [RideMapRoute] = []
 
         for card in cards {
+            guard !Task.isCancelled else { return nil }
             // Color priority: dominant color from face image > marker color
             let color: Color = {
                 if let fileName = card.faceImageFileName,
-                   let image = store?.loadFaceImage(fileName: fileName),
+                   let image = images[fileName],
                    let dominant = CardPhotoProcessor.dominantColor(of: image) {
                     return dominant
                 }
                 return card.markerColor.color
             }()
             for candidate in pointCandidates(for: card) {
+                guard !Task.isCancelled else { return nil }
                 guard let station = database.station(
                     forLookupCode: candidate.lookupCode,
                     eventRaw: candidate.eventRaw
@@ -1685,6 +1795,7 @@ private struct RideMapBuilder {
                 pointCounts[key] = entry
             }
             for candidate in routeCandidates(for: card) {
+                guard !Task.isCancelled else { return nil }
                 let startStation = database.station(
                     forLookupCode: candidate.startCode,
                     eventRaw: candidate.startEventRaw
@@ -1753,6 +1864,7 @@ private struct RideMapBuilder {
             }
         }
 
+        guard !Task.isCancelled else { return nil }
         let points = pointCounts.map {
             RideMapPoint(
                 id: $0.key,

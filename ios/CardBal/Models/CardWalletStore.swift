@@ -704,8 +704,7 @@ class CardWalletStore: ObservableObject {
         if let token = published {
             if let cached = imageCache[token] { return cached }
             let image = remoteFaces.cachedImage(for: token)
-            // The ride map builds off the main thread; only the main thread
-            // touches the cache and starts downloads.
+            // Cache population and downloads are owned by the UI thread.
             if Thread.isMainThread {
                 if let image {
                     imageCache[token] = image

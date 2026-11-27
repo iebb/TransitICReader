@@ -1,6 +1,6 @@
 import Foundation
 
-struct SavedCardField: Codable, Hashable, Identifiable {
+struct SavedCardField: Codable, Hashable, Identifiable, Sendable {
     let id: String
     let title: String
     let value: String

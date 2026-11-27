@@ -169,7 +169,7 @@ struct RawDataSection: Identifiable, Hashable {
     let fields: [RawDataField]
 }
 
-struct RawDataField: Identifiable, Codable, Hashable, Equatable {
+struct RawDataField: Identifiable, Codable, Hashable, Equatable, Sendable {
     var id: String { title + value }
     let title: String
     let value: String
@@ -185,7 +185,7 @@ struct ParsedBalance: Hashable {
     let rawFields: [RawDataField]
 }
 
-enum TransactionCategory: String, Codable {
+enum TransactionCategory: String, Codable, Sendable {
     case topUp
     case tapOn
     case tapOff
@@ -203,7 +203,7 @@ enum TransactionCategory: String, Codable {
     case unknown
 }
 
-struct TransitTransaction: Identifiable, Hashable, Codable {
+struct TransitTransaction: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     let date: Date?
     let time: String?
@@ -432,7 +432,7 @@ struct TransitCardSnapshot: Identifiable {
 /// The rate an Octopus – China T-Union card converts mainland fares with: yuan per Hong Kong
 /// dollar (`motRate`), kept exactly as the Octopus service returned it, and when it stops
 /// being valid (`motExpiryDate`, Hong Kong time).
-struct OctopusExchangeRate: Codable, Hashable {
+struct OctopusExchangeRate: Codable, Hashable, Sendable {
     let rate: String
     let validUntil: Date?
 

@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct SavedCardColor: Codable, Hashable {
+struct SavedCardColor: Codable, Hashable, Sendable {
     var red: Double
     var green: Double
     var blue: Double
@@ -56,7 +56,7 @@ struct SavedCardColor: Codable, Hashable {
     static let black = SavedCardColor(red: 0, green: 0, blue: 0)
 }
 
-enum SavedCardDesign: String, Codable, CaseIterable, Identifiable {
+enum SavedCardDesign: String, Codable, CaseIterable, Identifiable, Sendable {
     case classic, sunrise
     var id: String { rawValue }
     var title: String {
@@ -67,7 +67,7 @@ enum SavedCardDesign: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum ImageFaceEnhancer: String, Codable, CaseIterable, Identifiable {
+enum ImageFaceEnhancer: String, Codable, CaseIterable, Identifiable, Sendable {
     case mask, border, none
     var id: String { rawValue }
     var title: String {
@@ -79,13 +79,13 @@ enum ImageFaceEnhancer: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum SavedCardMarkerShape: String, Codable, CaseIterable, Identifiable {
+enum SavedCardMarkerShape: String, Codable, CaseIterable, Identifiable, Sendable {
     case circle, square
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
 }
 
-struct SavedCardRecord: Codable, Hashable, Identifiable {
+struct SavedCardRecord: Codable, Hashable, Identifiable, Sendable {
     let id: String
     var cardFamily: String
     var markerSymbolName: String?

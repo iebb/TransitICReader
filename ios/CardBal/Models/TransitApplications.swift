@@ -1,8 +1,8 @@
 import Foundation
 
 /// A record's file and application remain available after histories are combined.
-struct TransitApplicationRecord: Codable, Hashable {
-    enum Kind: String, Codable { case transaction, transit, auxiliary }
+struct TransitApplicationRecord: Codable, Hashable, Sendable {
+    enum Kind: String, Codable, Sendable { case transaction, transit, auxiliary }
     let kind: Kind
     let sfi: Int
     let index: Int
@@ -14,8 +14,8 @@ struct TransitApplicationRecord: Codable, Hashable {
     var isPurchase: Bool { data.count == 23 && [UInt8(0x06), 0x09].contains(data[9]) }
 }
 
-struct TransitApplication: Codable, Hashable, Identifiable {
-    struct DiagnosticSection: Codable, Hashable {
+struct TransitApplication: Codable, Hashable, Identifiable, Sendable {
+    struct DiagnosticSection: Codable, Hashable, Sendable {
         let title: String
         let fields: [RawDataField]
     }

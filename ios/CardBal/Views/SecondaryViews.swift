@@ -160,8 +160,7 @@ enum CardPhotoProcessor {
     }
 
     /// Extracts the most vivid "signature" color from the image — ignoring whites, silvers, grays, and blacks.
-    static func dominantColor(of image: UIImage) -> Color? {
-        guard let cgImage = image.cgImage else { return nil }
+    static func dominantColor(of cgImage: CGImage) -> Color? {
         let ciImage = CIImage(cgImage: cgImage)
         let ctx = CIContext()
         let sampleSize = 32

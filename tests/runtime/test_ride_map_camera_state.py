@@ -3,6 +3,7 @@
 The harness runs extracted production methods against deterministic MapKit stand-ins.
 It is not a simulator, an app build, or evidence of native MapKit rendering.
 """
+import re
 import shutil
 import subprocess
 import tempfile
@@ -42,7 +43,7 @@ class RideCameraStateTests(unittest.TestCase):
         source = SOURCE.read_text()
         self.assertEqual(source.count("regionCommandRevision &+= 1"), 2)
         for target in ("route.coordinates", "screenData.allCoordinates"):
-            self.assertIn(f"regionCommandRevision &+= 1\n            region = region(for: {target})", source)
+            self.assertRegex(source, r"regionCommandRevision &\+= 1\n +region = " + re.escape(f"region(for: {target})"))
         restore = declaration(source, "func applyInitialViewport")
         self.assertIn("snapshot.commandRevision == regionCommandRevision", restore)
         self.assertIn("mapView.setCamera(snapshot.camera, animated: false)", restore)
