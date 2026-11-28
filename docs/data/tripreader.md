@@ -26,7 +26,10 @@ station name, transport type, and mapped OSM identity agree unambiguously.
 The remaining mappings have no fabricated coordinates. Route edges remain
 separate from aliases.
 
-The source and unified databases also contain **4,662 exact terminal mappings**:
+The app’s station catalog also contains exact terminal mappings. The published
+Trip Reader data supplies the SFI `18` terminals in Nanning, where the complete
+terminal ID can identify a station on Line 3. The Shenzhen entries use complete
+SFI `1E` terminal IDs from verified station reports.
 
 | City | Terminal mappings | Record field |
 | --- | ---: | --- |
@@ -34,8 +37,10 @@ The source and unified databases also contain **4,662 exact terminal mappings**:
 | Nanjing | 580 | SFI `18`, full 6-byte terminal, bicycle stops |
 | Shaoxing | 469 | SFI `18`, full 6-byte terminal |
 | Jiaxing | 163 | SFI `18`, full 6-byte terminal |
+| Nanning | 2 | SFI `18`, full 6-byte terminal |
 | Dalian | 35 | SFI `1E`, full 8-byte terminal, BRT stops |
 | Hefei | 12 | SFI `1E`, full 8-byte terminal, BRT stops |
+| Shenzhen | 3 | SFI `1E`, full 8-byte terminal, metro gates |
 
 Terminal IDs live in `tunion_terminal_stations`, separate from the
 `cn.tunion.station_key` identifier namespace. Each row preserves its city,
