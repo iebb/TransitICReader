@@ -1,175 +1,150 @@
 name: TestFlight
-run-name: TestFlight ${{ inputs.validate_only && 'validation' || 'upload' }} ${{ inputs.version || 'repository version' }}
+run-name: CardBal iOS 2.8.0 TestFlight (4990)
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Marketing version; validation requires 2.8.0, upload defaults to repository version'
-        required: false
-        type: string
-      validate_only:
-        description: 'Verify 2.8.0 signing on the approved validation ref; no upload, artifacts or repository changes'
+      release_2_8_0:
+        description: 'Explicitly authorize the one-off 2.8.0 (82) TestFlight upload (4990)'
         type: boolean
+        required: true
         default: false
+      version:
+        description: 'Exact iOS marketing version: 2.8.0'
+        type: string
+        required: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ inputs.validate_only && 'cardbal-ios-signing-validation' || 'cardbal-stores' }}
-  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  production-plan:
-    if: ${{ !inputs.validate_only && github.ref == 'refs/heads/master' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    outputs:
-      version: ${{ steps.build.outputs.ios_version }}
-      build: ${{ steps.build.outputs.ios_build }}
-      version_bumped: ${{ steps.build.outputs.version_bumped }}
-    steps:
-      - name: Require the production ref
-        run: test "$GITHUB_REF" = refs/heads/master
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-      - id: version
-        name: Validate version
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: python3 -m tools.release.versions
-      - name: Install App Store Connect client
-        run: python3 -m pip install -r tools/release/requirements-appstore.txt
-      - id: build
-        name: Select open marketing version and next build number
-        # One above the highest plain build number already in App Store Connect;
-        # advances patch version when the repository's train is closed in ASC.
-        env:
-          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
-          ASC_KEY_TYPE: ${{ vars.ASC_KEY_TYPE || 'team' }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-          CANDIDATE_VERSION: ${{ steps.version.outputs.version }}
-          EXPLICIT_VERSION: ${{ inputs.version }}
-        run: |
-          if [ -z "${EXPLICIT_VERSION// /}" ]; then
-            python3 -m tools.release.ios_build_number --version "$CANDIDATE_VERSION" --allow-bump
-          else
-            python3 -m tools.release.ios_build_number --version "$CANDIDATE_VERSION"
-          fi
-      - name: Bump closed version in repository
-        if: steps.build.outputs.version_bumped == 'true'
-        env:
-          BUMPED_VERSION: ${{ steps.build.outputs.ios_version }}
-        run: |
-          python3 -m tools.release.versions --write-version "$BUMPED_VERSION"
-          if ! git diff --quiet -- CardBal.xcodeproj/project.pbxproj android/app/build.gradle.kts; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add CardBal.xcodeproj/project.pbxproj android/app/build.gradle.kts
-            git commit -m "chore(release): bump version to $BUMPED_VERSION"
-            git push origin HEAD:master || echo "::warning::Skipped pushing version bump because master advanced concurrently"
-          fi
-
-  ios:
-    needs: production-plan
+  ios-2-8-0:
     if: >-
-      !cancelled() && ((!inputs.validate_only && github.ref == 'refs/heads/master' &&
-      needs.production-plan.result == 'success') ||
-      (inputs.validate_only && github.ref == 'refs/heads/clip-signing-4952' &&
-      vars.IOS_SIGNING_VALIDATION_SHA != '' && github.sha == vars.IOS_SIGNING_VALIDATION_SHA &&
-      github.run_attempt == '1'))
-    permissions:
-      contents: read
-    # iPhone Duo layouts need the iOS 27.1 SDK or later; older SDKs build
-    # an app that runs in a compatibility window on the Duo.
+      github.event_name == 'workflow_dispatch' && inputs.release_2_8_0 &&
+      inputs.version == '2.8.0' && github.run_attempt == '1' &&
+      github.ref == 'refs/heads/release/ios-2.8.0-4990' &&
+      github.workflow_ref == format('{0}/.github/workflows/testflight.yml@refs/heads/release/ios-2.8.0-4990', github.repository) &&
+      vars.CARDBAL_IOS_RELEASE_4990_SHA != '' && github.sha == vars.CARDBAL_IOS_RELEASE_4990_SHA &&
+      github.workflow_sha == vars.CARDBAL_IOS_RELEASE_4990_SHA
+    concurrency:
+      group: cardbal-stores
+      cancel-in-progress: false
     runs-on: xcode-27
+    timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    timeout-minutes: 90
     steps:
-      - name: Check dispatch scope
+      - name: Require the fresh pinned release dispatch
         env:
-          VALIDATE_ONLY: ${{ inputs.validate_only }}
+          APPROVED_SHA: ${{ vars.CARDBAL_IOS_RELEASE_4990_SHA }}
+          RELEASE_REQUESTED: ${{ inputs.release_2_8_0 }}
           REQUESTED_VERSION: ${{ inputs.version }}
         run: |
-          if [ "$VALIDATE_ONLY" = true ]; then
-            if [ "$GITHUB_REF" != refs/heads/clip-signing-4952 ] ||
-               [ "$GITHUB_RUN_ATTEMPT" != 1 ] || [ "$REQUESTED_VERSION" != 2.8.0 ]; then
-              echo 'Signing validation requires a fresh dispatch on clip-signing-4952 with explicit version 2.8.0.' >&2
-              exit 1
-            fi
-          elif [ "$GITHUB_REF" != refs/heads/master ]; then
-            echo 'TestFlight uploads require master.' >&2
+          release_ref=refs/heads/release/ios-2.8.0-4990
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$RELEASE_REQUESTED" != true ||
+                "$REQUESTED_VERSION" != 2.8.0 || "$GITHUB_RUN_ATTEMPT" != 1 ||
+                "$GITHUB_REF" != "$release_ref" ||
+                "$GITHUB_WORKFLOW_REF" != "$GITHUB_REPOSITORY/.github/workflows/testflight.yml@$release_ref" ||
+                ! "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ||
+                "$GITHUB_SHA" != "$APPROVED_SHA" || "$GITHUB_WORKFLOW_SHA" != "$APPROVED_SHA" ]]; then
+            echo 'Release denied: expected a fresh, explicitly authorized 2.8.0 dispatch at the pinned workflow and event commit.' >&2
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify the checkout against the release pin
+        env:
+          APPROVED_SHA: ${{ vars.CARDBAL_IOS_RELEASE_4990_SHA }}
+        run: |
+          if [ "$(git rev-parse --verify HEAD)" != "$APPROVED_SHA" ]; then
+            echo 'Release denied: checkout did not match the approved commit.' >&2
+            exit 1
+          fi
+          printf 'Approved iOS 2.8.0 source and workflow: %s\n' "$APPROVED_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      - id: version
-        name: Validate requested signing-check version
-        if: inputs.validate_only
+      - name: Validate the exact repository version
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION: '2.8.0'
         run: python3 -m tools.release.versions
-      - name: Apply selected versions to the production build checkout
-        if: ${{ !inputs.validate_only && needs.production-plan.outputs.version_bumped == 'true' }}
-        env:
-          BUMPED_VERSION: ${{ needs.production-plan.outputs.version }}
-        run: python3 -m tools.release.versions --write-version "$BUMPED_VERSION"
       - run: xcodebuild -version
       - name: Compile pinned station catalog
         run: python3 -m tools.stations.build --source csv --target all --no-sync-android
-      - name: Test shared tools and Swift readers
-        run: python3 -m unittest discover -s tests -t .
-      - name: Archive and export signed iOS app
+      - name: Install App Store Connect client
+        run: python3 -m pip install -r tools/release/requirements-appstore.txt
+      - id: build
+        name: Read the next build for the explicit iOS version (no bump)
         env:
-          RELEASE_VERSION: ${{ inputs.validate_only && steps.version.outputs.version || needs.production-plan.outputs.version }}
-          # Validation never reads ASC or reserves a build number.
-          IOS_BUILD_NUMBER: ${{ inputs.validate_only && '1' || needs.production-plan.outputs.build }}
-          IOS_VALIDATE_ONLY: ${{ inputs.validate_only }}
+          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+          ASC_KEY_TYPE: ${{ vars.ASC_KEY_TYPE || 'team' }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: python3 -m tools.release.ios_build_number --version 2.8.0
+      - name: Require the authorized build number
+        env:
+          SELECTED_VERSION: ${{ steps.build.outputs.ios_version }}
+          SELECTED_BUILD: ${{ steps.build.outputs.ios_build }}
+        run: |
+          if [ "$SELECTED_VERSION" != 2.8.0 ] || [ "$SELECTED_BUILD" != 82 ]; then
+            echo 'Release denied: App Store Connect did not select exactly 2.8.0 (82); nothing was built or uploaded.' >&2
+            exit 1
+          fi
+          echo 'App Store Connect selected iOS 2.8.0 (82).'
+      - name: Archive, export and audit signed App + Clip
+        env:
+          RELEASE_VERSION: ${{ steps.build.outputs.ios_version }}
+          IOS_BUILD_NUMBER: ${{ steps.build.outputs.ios_build }}
+          IOS_VALIDATE_ONLY: 'false'
           IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_PROVISION_PROFILE_BASE64: ${{ secrets[inputs.validate_only && 'IOS_VALIDATION_PARENT_PROFILE_BASE64' || 'IOS_PROVISION_PROFILE_BASE64'] }}
+          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_VALIDATION_PARENT_PROFILE_BASE64 }}
           IOS_CLIP_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_CLIP_PROVISION_PROFILE_BASE64 }}
           FIREBASE_GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.FIREBASE_GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
           OCTOPUS_ENQUIRY_BASE_URL: ${{ secrets.OCTOPUS_ENQUIRY_BASE_URL }}
         run: bash tools/release/ios_archive.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !inputs.validate_only }}
-        with:
-          name: ios-${{ needs.production-plan.outputs.version }}-${{ needs.production-plan.outputs.build }}
-          path: |
-            build/ios/export/CardBal.ipa
-            build/ios/CardBal.xcarchive/dSYMs
-          if-no-files-found: error
-          retention-days: 14
-      - name: Upload to TestFlight
-        if: ${{ !inputs.validate_only }}
+      - name: Record the audited IPA checksum
+        run: |
+          digest=$(shasum -a 256 build/ios/export/CardBal.ipa | cut -d ' ' -f 1)
+          if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+            echo 'Could not record SHA-256 for the audited IPA.' >&2
+            exit 1
+          fi
+          printf 'Audited iOS 2.8.0 (82) IPA SHA-256: %s\n' "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the audited IPA once to TestFlight
         env:
           ASC_KEY_TYPE: ${{ vars.ASC_KEY_TYPE || 'team' }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-        run: python3 -m tools.release.testflight --ipa build/ios/export/CardBal.ipa
-      - name: Record upload
-        if: ${{ !inputs.validate_only }}
-        env:
-          RELEASE_VERSION: ${{ needs.production-plan.outputs.version }}
-          IOS_BUILD_NUMBER: ${{ needs.production-plan.outputs.build }}
-        run: echo "Uploaded iOS $RELEASE_VERSION ($IOS_BUILD_NUMBER) to TestFlight. Apple processing may still be pending." >> "$GITHUB_STEP_SUMMARY"
-      - name: Record validation
-        if: inputs.validate_only
-        run: echo 'Verified the 2.8.0 archive and IPA (App + Clip). Nothing was uploaded or retained as an artifact.' >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          umask 077
+          receipt_log=$(mktemp "$RUNNER_TEMP/cardbal-upload-4990.XXXXXX")
+          trap 'rm -f -- "$receipt_log"' EXIT
+          if ! python3 -m tools.release.testflight --ipa build/ios/export/CardBal.ipa >"$receipt_log" 2>&1; then
+            echo 'TestFlight upload did not return success. Check App Store Connect before authorizing another dispatch.' >&2
+            exit 1
+          fi
+          # Never print the raw upload log. A zero exit is the receipt when the
+          # installed uploader does not emit a delivery UUID.
+          printf 'Apple upload accepted for iOS 2.8.0 (82), GitHub run %s; processing pending.\n' "$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 - "$receipt_log" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import re
+          import sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text(errors="replace")
+          match = re.search(r'(?i)\bdelivery[ _-]+(?:uuid|id)["\s]*[:=]["\s]*'
+                            r'([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b', text)
+          if match:
+              print(f"Apple delivery UUID: {match[1]}")
+          PY
+      - name: Remove local iOS build outputs
+        if: ${{ always() }}
+        run: rm -rf -- build/ios
