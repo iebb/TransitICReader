@@ -360,7 +360,7 @@ class PlayRelease:
                 "certificate_sha256": certificate, "apk_sha256": digest.hexdigest(), "apk_bytes": size}
 
 
-def authorized_session(credentials_file: str | None) -> Any:
+def authorized_session(credentials_file: str | None, *, max_refresh_attempts: int = 2) -> Any:
     try:
         from google.auth.transport.requests import AuthorizedSession
         from google.oauth2 import service_account
@@ -377,7 +377,7 @@ def authorized_session(credentials_file: str | None) -> Any:
         if not isinstance(info, dict) or info.get("type") != "service_account":
             raise ReleaseError("Google Play credentials must be a service-account JSON document")
         credentials = service_account.Credentials.from_service_account_info(info, scopes=[SCOPE])
-        return AuthorizedSession(credentials)
+        return AuthorizedSession(credentials, max_refresh_attempts=max_refresh_attempts)
     except ReleaseError:
         raise
     except Exception:
