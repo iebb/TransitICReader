@@ -101,6 +101,23 @@ projects. Both project versions must agree. Each workflow tests, builds, signs
 and uploads only its own platform, then saves the signed package as an artifact.
 Apple may still be processing a build after the TestFlight workflow finishes.
 
+The TestFlight job signs both `ad.neko.cardbal` and its embedded
+`ad.neko.cardbal.Clip` under Kitta. Each needs its own iOS App Store profile,
+with the exact App Clip association and the same Apple Distribution leaf
+as the existing iOS CI identity. The job audits both bundles in the archive
+and IPA before retaining either output or uploading to TestFlight.
+
+For the approved 2.8.0 signing check, dispatch TestFlight on
+`clip-signing-4952` with `validate_only: true` and explicit `version: 2.8.0`.
+An authorized maintainer must review and protect the branch and pin its exact
+reviewed commit in the repository variable `IOS_SIGNING_VALIDATION_SHA`
+before dispatch, then clear the variable when finished. Validation uses the
+same build-time config and signing checks, but does not contact App Store
+Connect, commit, or upload anything (including artifacts). It logs only the
+imported leaf's **public SHA-256 certificate fingerprint** after confirming the
+parent profile allows it. If the Clip secret is still missing, it stops there
+without archiving. Production uploads remain `master`-only.
+
 The iOS build runs on GitHub's `xcode-27` runner image with Xcode 27.2
 selected. iPhone Duo's full-screen layouts need the iOS 27.1 SDK or later; an
 app built with an older SDK runs in a compatibility window on the Duo, and the
@@ -164,6 +181,7 @@ the manual store jobs. The public CI workflow does not reference them.
 | `IOS_CERTIFICATE_P12_BASE64`, `IOS_CERTIFICATE_PASSWORD` | Matching Apple Distribution identity |
 | `MACOS_SIGNING_BUNDLE_BASE64`, `MACOS_SIGNING_BUNDLE_PASSWORD` | Encrypted Developer ID identity and Mac Catalyst profile for the macOS release |
 | `IOS_PROVISION_PROFILE_BASE64` | CardBal App Store provisioning profile |
+| `IOS_CLIP_PROVISION_PROFILE_BASE64` | Distinct CardBal App Clip App Store profile; exposed only to the iOS archive step |
 | `FIREBASE_GOOGLE_SERVICE_INFO_PLIST_BASE64` | Optional existing iOS Firebase configuration |
 | `FIREBASE_GOOGLE_SERVICES_JSON_BASE64` | Optional Android Firebase configuration (base64 of `google-services.json`) |
 | `ANDROID_UPLOAD_KEYSTORE_BASE64` | Existing Android upload keystore |
@@ -187,8 +205,8 @@ with file mode `600`; keep the directory private. Apple permits only one
 download, so retain that local copy outside the repository.
 
 App and team identifiers remain those configured in the app projects.
-Renew the Apple distribution certificate/profile before expiry and replace the
-corresponding secrets. Private keys, passwords and service-account JSON must
+Renew the Apple Distribution certificate and both iOS profiles before expiry,
+and replace the corresponding secrets together when the certificate changes. Private keys, passwords and service-account JSON must
 remain outside Git. Temporary signing keychains, profiles and credential files
 are removed after use.
 
