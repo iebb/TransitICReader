@@ -14,42 +14,29 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: cardbal-stores
+  group: ${{ inputs.validate_only && 'cardbal-ios-signing-validation' || 'cardbal-stores' }}
   cancel-in-progress: false
 
 jobs:
-  ios:
-    if: >-
-      (!inputs.validate_only && github.ref == 'refs/heads/master') ||
-      (inputs.validate_only && github.ref == 'refs/heads/clip-signing-4952' &&
-      vars.IOS_SIGNING_VALIDATION_SHA != '' && github.sha == vars.IOS_SIGNING_VALIDATION_SHA)
-    # iPhone Duo layouts need the iOS 27.1 SDK or later; older SDKs build
-    # an app that runs in a compatibility window on the Duo.
-    runs-on: xcode-27
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    timeout-minutes: 90
+  production-plan:
+    if: ${{ !inputs.validate_only && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.build.outputs.ios_version }}
+      build: ${{ steps.build.outputs.ios_build }}
+      version_bumped: ${{ steps.build.outputs.version_bumped }}
     steps:
-      - name: Check dispatch scope
-        env:
-          VALIDATE_ONLY: ${{ inputs.validate_only }}
-          REQUESTED_VERSION: ${{ inputs.version }}
-        run: |
-          if [ "$VALIDATE_ONLY" = true ]; then
-            if [ "$GITHUB_REF" != refs/heads/clip-signing-4952 ] || [ "$REQUESTED_VERSION" != 2.8.0 ]; then
-              echo 'Signing validation requires branch clip-signing-4952 and explicit version 2.8.0.' >&2
-              exit 1
-            fi
-          elif [ "$GITHUB_REF" != refs/heads/master ]; then
-            echo 'TestFlight uploads require master.' >&2
-            exit 1
-          fi
+      - name: Require the production ref
+        run: test "$GITHUB_REF" = refs/heads/master
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: ${{ !inputs.validate_only }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -59,11 +46,9 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: python3 -m tools.release.versions
       - name: Install App Store Connect client
-        if: ${{ !inputs.validate_only }}
         run: python3 -m pip install -r tools/release/requirements-appstore.txt
       - id: build
         name: Select open marketing version and next build number
-        if: ${{ !inputs.validate_only }}
         # One above the highest plain build number already in App Store Connect;
         # advances patch version when the repository's train is closed in ASC.
         env:
@@ -81,7 +66,7 @@ jobs:
             python3 -m tools.release.ios_build_number --version "$CANDIDATE_VERSION"
           fi
       - name: Bump closed version in repository
-        if: ${{ !inputs.validate_only && steps.build.outputs.version_bumped == 'true' }}
+        if: steps.build.outputs.version_bumped == 'true'
         env:
           BUMPED_VERSION: ${{ steps.build.outputs.ios_version }}
         run: |
@@ -93,6 +78,57 @@ jobs:
             git commit -m "chore(release): bump version to $BUMPED_VERSION"
             git push origin HEAD:master || echo "::warning::Skipped pushing version bump because master advanced concurrently"
           fi
+
+  ios:
+    needs: production-plan
+    if: >-
+      !cancelled() && ((!inputs.validate_only && github.ref == 'refs/heads/master' &&
+      needs.production-plan.result == 'success') ||
+      (inputs.validate_only && github.ref == 'refs/heads/clip-signing-4952' &&
+      vars.IOS_SIGNING_VALIDATION_SHA != '' && github.sha == vars.IOS_SIGNING_VALIDATION_SHA &&
+      github.run_attempt == '1'))
+    permissions:
+      contents: read
+    # iPhone Duo layouts need the iOS 27.1 SDK or later; older SDKs build
+    # an app that runs in a compatibility window on the Duo.
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 90
+    steps:
+      - name: Check dispatch scope
+        env:
+          VALIDATE_ONLY: ${{ inputs.validate_only }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$VALIDATE_ONLY" = true ]; then
+            if [ "$GITHUB_REF" != refs/heads/clip-signing-4952 ] ||
+               [ "$GITHUB_RUN_ATTEMPT" != 1 ] || [ "$REQUESTED_VERSION" != 2.8.0 ]; then
+              echo 'Signing validation requires a fresh dispatch on clip-signing-4952 with explicit version 2.8.0.' >&2
+              exit 1
+            fi
+          elif [ "$GITHUB_REF" != refs/heads/master ]; then
+            echo 'TestFlight uploads require master.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - id: version
+        name: Validate requested signing-check version
+        if: inputs.validate_only
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: python3 -m tools.release.versions
+      - name: Apply selected versions to the production build checkout
+        if: ${{ !inputs.validate_only && needs.production-plan.outputs.version_bumped == 'true' }}
+        env:
+          BUMPED_VERSION: ${{ needs.production-plan.outputs.version }}
+        run: python3 -m tools.release.versions --write-version "$BUMPED_VERSION"
       - run: xcodebuild -version
       - name: Compile pinned station catalog
         run: python3 -m tools.stations.build --source csv --target all --no-sync-android
@@ -100,9 +136,9 @@ jobs:
         run: python3 -m unittest discover -s tests -t .
       - name: Archive and export signed iOS app
         env:
-          RELEASE_VERSION: ${{ inputs.validate_only && steps.version.outputs.version || steps.build.outputs.ios_version }}
+          RELEASE_VERSION: ${{ inputs.validate_only && steps.version.outputs.version || needs.production-plan.outputs.version }}
           # Validation never reads ASC or reserves a build number.
-          IOS_BUILD_NUMBER: ${{ inputs.validate_only && '1' || steps.build.outputs.ios_build }}
+          IOS_BUILD_NUMBER: ${{ inputs.validate_only && '1' || needs.production-plan.outputs.build }}
           IOS_VALIDATE_ONLY: ${{ inputs.validate_only }}
           IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
@@ -114,7 +150,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !inputs.validate_only }}
         with:
-          name: ios-${{ steps.build.outputs.ios_version }}-${{ steps.build.outputs.ios_build }}
+          name: ios-${{ needs.production-plan.outputs.version }}-${{ needs.production-plan.outputs.build }}
           path: |
             build/ios/export/CardBal.ipa
             build/ios/CardBal.xcarchive/dSYMs
@@ -131,8 +167,8 @@ jobs:
       - name: Record upload
         if: ${{ !inputs.validate_only }}
         env:
-          RELEASE_VERSION: ${{ steps.build.outputs.ios_version }}
-          IOS_BUILD_NUMBER: ${{ steps.build.outputs.ios_build }}
+          RELEASE_VERSION: ${{ needs.production-plan.outputs.version }}
+          IOS_BUILD_NUMBER: ${{ needs.production-plan.outputs.build }}
         run: echo "Uploaded iOS $RELEASE_VERSION ($IOS_BUILD_NUMBER) to TestFlight. Apple processing may still be pending." >> "$GITHUB_STEP_SUMMARY"
       - name: Record validation
         if: inputs.validate_only

@@ -201,6 +201,28 @@ def verify_packaging(private, products, app, resources, version, build, stage):
     print(f"{stage}: App + Clip signing, relationship, version and build-time config verified.")
 
 
+def verify_archive_symbols(archive, app):
+    """Require the host and nested Clip's dSYMs to match the archived executables."""
+    def uuids(path, label):
+        output = run(["xcrun", "dwarfdump", "--uuid", path], f"Archive {label}: could not read binary UUIDs.")
+        return set(re.findall(rb"^UUID: (" + UUID.pattern.encode() + rb") \(([^)]+)\) ",
+                              output.upper(), re.M))
+
+    for bundle in (app, app / "AppClips/CardBalClip.app"):
+        executable = bundle.stem
+        symbols = archive / "dSYMs" / f"{bundle.name}.dSYM"
+        dwarf = symbols / "Contents/Resources/DWARF" / executable
+        binary = bundle / executable
+        require(symbols.is_dir() and not symbols.is_symlink() and dwarf.is_file()
+                and not dwarf.is_symlink() and dwarf.stat().st_size > 0,
+                f"Archive {executable}: missing or empty dSYM.")
+        require(binary.is_file() and not binary.is_symlink(), f"Archive {executable}: missing executable.")
+        expected = uuids(binary, executable)
+        require(expected and expected == uuids(dwarf, executable),
+                f"Archive {executable}: dSYM UUIDs do not match the executable.")
+    print("Archive: CardBal and CardBalClip dSYMs verified.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=("prepare", "configure", "archive", "export"))
@@ -215,7 +237,8 @@ def main():
             configure(private, private / "signing.keychain-db", validate_only=os.environ["IOS_VALIDATE_ONLY"] == "true")
         else:
             if args.stage == "archive":
-                products = private / "CardBal.xcarchive/Products"
+                archive = private / "CardBal.xcarchive"
+                products = archive / "Products"
                 app = products / "Applications/CardBal.app"
             else:
                 products = private / "unpacked/Payload"
@@ -225,6 +248,8 @@ def main():
                 run(["/usr/bin/ditto", "-x", "-k", ipa, products.parent], "Export: could not unpack CardBal.ipa.")
             verify_packaging(private, products, app, Path("ios/CardBal/Resources"), os.environ["RELEASE_VERSION"],
                              os.environ["IOS_BUILD_NUMBER"], args.stage.capitalize())
+            if args.stage == "archive":
+                verify_archive_symbols(archive, app)
     except SigningError as error:
         print(f"iOS signing: {error}", file=sys.stderr)
         return 1

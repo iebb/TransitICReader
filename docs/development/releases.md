@@ -105,15 +105,19 @@ The TestFlight job signs both `ad.neko.cardbal` and its embedded
 `ad.neko.cardbal.Clip` under Kitta. Each needs its own iOS App Store profile,
 with the exact App Clip association and the same Apple Distribution leaf
 as the existing iOS CI identity. The job audits both bundles in the archive
-and IPA before retaining either output or uploading to TestFlight.
+and IPA, and checks matching dSYMs for the app and Clip, before retaining
+either output or uploading to TestFlight.
 
 For the approved 2.8.0 signing check, dispatch TestFlight on
 `clip-signing-4952` with `validate_only: true` and explicit `version: 2.8.0`.
-An authorized maintainer must review and protect the branch and pin its exact
-reviewed commit in the repository variable `IOS_SIGNING_VALIDATION_SHA`
-before dispatch, then clear the variable when finished. Validation uses the
-same build-time config and signing checks, but does not contact App Store
-Connect, commit, or upload anything (including artifacts). It logs only the
+Only an authorized release maintainer should review and protect that branch,
+set `IOS_SIGNING_VALIDATION_SHA` to the exact reviewed commit, and dispatch it.
+Use a fresh dispatch each time; GitHub reruns of a validation are blocked. Clear
+the variable when finished. The SHA pin is a dispatch guard, not a substitute
+for protecting access to repository workflow secrets. Validation uses a read-only
+GitHub token, a separate concurrency group, and the same build-time config and
+signing checks. It never contacts App Store Connect, commits, or uploads
+anything (including artifacts). It logs only the
 imported leaf's **public SHA-256 certificate fingerprint** after confirming the
 parent profile allows it. If the Clip secret is still missing, it stops there
 without archiving. Production uploads remain `master`-only.

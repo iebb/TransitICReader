@@ -19,6 +19,19 @@ esac
 
 root="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$root"
+# Refuse either stale destination, including broken symlinks. A failed `test`
+# on the left of an && list is exempt from Bash's errexit.
+require_clean_outputs() {
+    for path in build/ios/CardBal.xcarchive build/ios/export/CardBal.ipa; do
+        if [ -e "$path" ] || [ -L "$path" ]; then
+            echo "iOS signing: output already exists: $path" >&2
+            return 1
+        fi
+    done
+}
+if [ "$IOS_VALIDATE_ONLY" = false ]; then
+    require_clean_outputs
+fi
 umask 077
 private_dir="$(mktemp -d "$RUNNER_TEMP/cardbal-signing.XXXXXX")"
 keychain="$private_dir/signing.keychain-db"
@@ -151,8 +164,8 @@ python3 -m tools.release.ios_signing export "$private_dir"
 
 # Only the production path hands the audited app and dSYMs to subsequent steps.
 if [ "$IOS_VALIDATE_ONLY" = false ]; then
+    require_clean_outputs
     mkdir -p build/ios/export
-    test ! -e build/ios/CardBal.xcarchive && test ! -e build/ios/export/CardBal.ipa
     mv "$archive" build/ios/CardBal.xcarchive
     mv "$private_dir/export/CardBal.ipa" build/ios/export/CardBal.ipa
 fi

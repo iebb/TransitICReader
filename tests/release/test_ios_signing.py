@@ -231,7 +231,74 @@ class PackageAudit(unittest.TestCase):
             self.audit()
 
 
+class ArchiveSymbols(unittest.TestCase):
+    def setUp(self):
+        self.archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "CardBal.xcarchive"
+        self.app = self.archive / "Products/Applications/CardBal.app"
+        self.clip = self.app / "AppClips/CardBalClip.app"
+        self.clip.mkdir(parents=True)
+        self.outputs = {}
+        self.dwarfs = {}
+        for bundle, uuid in ((self.app, APP_UUID), (self.clip, CLIP_UUID)):
+            binary = bundle / bundle.stem
+            dwarf = self.archive / "dSYMs" / f"{bundle.name}.dSYM/Contents/Resources/DWARF" / bundle.stem
+            dwarf.parent.mkdir(parents=True)
+            for path in (binary, dwarf):
+                path.write_bytes(b"mock Mach-O bytes")
+                self.outputs[path] = f"UUID: {uuid} (arm64) {path}\n".encode()
+            self.dwarfs[bundle.stem] = dwarf
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.enterContext(mock.patch.object(signing, "run", side_effect=self.dwarfdump))
+
+    def dwarfdump(self, args, message):
+        self.assertEqual(args[:3], ["xcrun", "dwarfdump", "--uuid"])
+        return self.outputs[args[-1]]
+
+    def test_requires_both_dsyms(self):
+        signing.verify_archive_symbols(self.archive, self.app)
+        for name, dwarf in self.dwarfs.items():
+            with self.subTest(name=name):
+                dwarf.unlink()
+                with self.assertRaisesRegex(signing.SigningError, f"{name}: missing or empty dSYM"):
+                    signing.verify_archive_symbols(self.archive, self.app)
+                dwarf.write_bytes(b"")
+                with self.assertRaisesRegex(signing.SigningError, f"{name}: missing or empty dSYM"):
+                    signing.verify_archive_symbols(self.archive, self.app)
+                dwarf.write_bytes(b"mock Mach-O bytes")
+
+    def test_rejects_wrong_dsym_identity(self):
+        self.outputs[self.dwarfs["CardBalClip"]] = f"UUID: {APP_UUID} (arm64) wrong.app.dSYM\n".encode()
+        with self.assertRaisesRegex(signing.SigningError, "CardBalClip: dSYM UUIDs do not match"):
+            signing.verify_archive_symbols(self.archive, self.app)
+
+
 class CIContract(unittest.TestCase):
+    def test_either_existing_output_stops_before_touching_signing_inputs(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "tools/release").mkdir(parents=True)
+        (root / "private").mkdir()
+        (root / "build/ios/export").mkdir(parents=True)
+        shutil.copyfile(ROOT / "tools/release/ios_archive.sh", root / "tools/release/ios_archive.sh")
+        env = {"PATH": "/usr/bin:/bin", "GITHUB_ACTIONS": "true", "RUNNER_TEMP": str(root / "private"),
+               "RELEASE_VERSION": "2.8.0", "IOS_BUILD_NUMBER": "1", "IOS_VALIDATE_ONLY": "false",
+               "IOS_CERTIFICATE_PASSWORD": "mock", "IOS_CERTIFICATE_P12_BASE64": "mock",
+               "IOS_PROVISION_PROFILE_BASE64": "mock", "IOS_CLIP_PROVISION_PROFILE_BASE64": "mock"}
+        for relative in ("build/ios/CardBal.xcarchive", "build/ios/export/CardBal.ipa"):
+            path = root / relative
+            for symlink in (False, True):
+                with self.subTest(path=relative, symlink=symlink):
+                    if symlink:
+                        path.symlink_to(root / "nonexistent-output")
+                    else:
+                        path.write_bytes(b"pre-existing output")
+                    result = subprocess.run(["bash", "tools/release/ios_archive.sh"], cwd=root, env=env,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(f"output already exists: {relative}", result.stderr)
+                    self.assertEqual(list((root / "private").iterdir()), [])
+                    self.assertTrue(path.is_symlink() if symlink else path.read_bytes() == b"pre-existing output")
+                    path.unlink()
+
     def test_missing_clip_real_shell_stops_without_build_and_cleans_up(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "tools/release").mkdir(parents=True)
@@ -294,9 +361,22 @@ else:
         self.assertIn("inputs.validate_only && github.ref == 'refs/heads/clip-signing-4952'", workflow)
         self.assertIn("github.sha == vars.IOS_SIGNING_VALIDATION_SHA", workflow)
         self.assertIn('[ "$REQUESTED_VERSION" != 2.8.0 ]', workflow)
-        for step in ("Install App Store Connect client", "Select open marketing version and next build number",
-                     "Bump closed version in repository", "Upload to TestFlight", "Record upload"):
-            self.assertIn(f"name: {step}\n        if: ${{{{ !inputs.validate_only", workflow)
+        self.assertIn("github.run_attempt == '1'", workflow)
+        self.assertIn("'cardbal-ios-signing-validation' || 'cardbal-stores'", workflow)
+        before, jobs = workflow.split("  production-plan:\n", 1)
+        plan, archive_job = jobs.split("  ios:\n", 1)
+        self.assertIn("permissions:\n  contents: read", before)
+        self.assertIn("permissions:\n      contents: write", plan)
+        self.assertIn("!inputs.validate_only && github.ref == 'refs/heads/master'", plan)
+        self.assertIn("git push origin HEAD:master", plan)
+        self.assertIn("--allow-bump", plan)
+        self.assertIn("!cancelled()", archive_job)  # run validation despite the skipped production job
+        self.assertIn("needs.production-plan.result == 'success'", archive_job)
+        self.assertIn("permissions:\n      contents: read", archive_job)
+        self.assertIn("ref: ${{ github.sha }}\n          persist-credentials: false", archive_job)
+        self.assertNotIn("git push", archive_job)
+        for step in ("Apply selected versions to the production build checkout", "Upload to TestFlight", "Record upload"):
+            self.assertIn(f"name: {step}\n        if: ${{{{ !inputs.validate_only", archive_job)
         self.assertRegex(workflow, r"uses: actions/upload-artifact@[^\n]+\n        if: \$\{\{ !inputs.validate_only \}\}")
         self.assertEqual(workflow.count("secrets.IOS_CLIP_PROVISION_PROFILE_BASE64"), 1)
         archive = workflow.split("name: Archive and export signed iOS app", 1)[1].split("uses: actions/upload-artifact", 1)[0]
@@ -308,7 +388,7 @@ else:
                     "bash ci_scripts/ci_post_clone.sh", "unset FIREBASE_GOOGLE_SERVICE_INFO_PLIST_BASE64 OCTOPUS_ENQUIRY_BASE_URL",
                     'CARDBAL_PROVISIONING_PROFILE=', 'CARDBAL_CLIP_PROVISIONING_PROFILE=',
                     "ios_signing archive", "-exportArchive", "ios_signing export",
-                    'if [ "$IOS_VALIDATE_ONLY" = false ]; then', 'mv "$private_dir/export/CardBal.ipa"']
+                    '# Only the production path', 'mv "$private_dir/export/CardBal.ipa"']
         offsets = [script.index(item) for item in sequence]
         self.assertEqual(offsets, sorted(offsets))
         project = (ROOT / "CardBal.xcodeproj/project.pbxproj").read_text()
