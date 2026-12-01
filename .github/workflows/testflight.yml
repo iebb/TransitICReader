@@ -16,11 +16,15 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 defaults:
   run:
     shell: bash
 
+# Maintainer: verify the exact branch has no prior dispatches before setting the
+# pin. Dispatch once; clear the pin as soon as the pre-upload gates pass (or at
+# definitive run completion). Never rerun or delete old runs to reuse the ref.
 jobs:
   ios-2-8-0:
     if: >-
@@ -70,6 +74,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+      - name: Require the branch's sole fresh dispatch before accessing release credentials
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -m tools.release.ios_release_4990 dispatch
       - name: Validate the exact repository version
         env:
           RELEASE_VERSION: '2.8.0'
@@ -87,7 +95,9 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-        run: python3 -m tools.release.ios_build_number --version 2.8.0
+        run: |
+          python3 -m tools.release.ios_release_4990 asc
+          python3 -m tools.release.ios_build_number --version 2.8.0
       - name: Require the authorized build number
         env:
           SELECTED_VERSION: ${{ steps.build.outputs.ios_version }}
@@ -110,16 +120,23 @@ jobs:
           FIREBASE_GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.FIREBASE_GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
           OCTOPUS_ENQUIRY_BASE_URL: ${{ secrets.OCTOPUS_ENQUIRY_BASE_URL }}
         run: bash tools/release/ios_archive.sh
-      - name: Record the audited IPA checksum
+      - id: ipa
+        name: Record the audited IPA checksum
         run: |
-          digest=$(shasum -a 256 build/ios/export/CardBal.ipa | cut -d ' ' -f 1)
+          digest=$(python3 -m tools.release.ios_release_4990 digest)
           if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
             echo 'Could not record SHA-256 for the audited IPA.' >&2
             exit 1
           fi
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
           printf 'Audited iOS 2.8.0 (82) IPA SHA-256: %s\n' "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Recheck sole dispatch immediately before uploading
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -m tools.release.ios_release_4990 dispatch
       - name: Upload the audited IPA once to TestFlight
         env:
+          EXPECTED_IPA_SHA256: ${{ steps.ipa.outputs.sha256 }}
           ASC_KEY_TYPE: ${{ vars.ASC_KEY_TYPE || 'team' }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -128,6 +145,7 @@ jobs:
           umask 077
           receipt_log=$(mktemp "$RUNNER_TEMP/cardbal-upload-4990.XXXXXX")
           trap 'rm -f -- "$receipt_log"' EXIT
+          python3 -m tools.release.ios_release_4990 verify-ipa
           if ! python3 -m tools.release.testflight --ipa build/ios/export/CardBal.ipa >"$receipt_log" 2>&1; then
             echo 'TestFlight upload did not return success. Check App Store Connect before authorizing another dispatch.' >&2
             exit 1
