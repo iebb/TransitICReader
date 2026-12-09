@@ -150,7 +150,8 @@ struct SavedCardDetailView: View {
                     showDetails: {},
                     showTransactions: { activeHistoryItem = HistorySheetItem(mode: .transactions, card: card) },
                     showTransit: { activeHistoryItem = HistorySheetItem(mode: .transit, card: card) },
-                    immediateHistoryCounts: { card.immediateWalletHistoryCounts }
+                    // Counts come from the shared off-main count worker, like Cards.
+                    prioritizesHistory: true
                 )
             }
         }
@@ -530,7 +531,8 @@ struct CardCustomizeView: View {
                     showDetails: {},
                     showTransactions: {},
                     showTransit: {},
-                    immediateHistoryCounts: { card.immediateWalletHistoryCounts }
+                    // Cosmetic edits keep the same count input, so chips don't reload.
+                    prioritizesHistory: true
                 )
             }
         }

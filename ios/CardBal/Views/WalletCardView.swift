@@ -82,7 +82,8 @@ struct WalletCardView: View {
     /// carries the selected trait, not each of the card's buttons.
     var isSelected: Bool = false
     var prioritizesHistory: Bool = false
-    /// Non-Cards previews keep the same immediate history chips as before.
+    /// Only the fresh scan-result preview decodes its just-scanned card at once;
+    /// saved cards (Cards, detail, Customize) use the shared off-main count worker.
     var immediateHistoryCounts: (() -> WalletCardHistoryCounts)? = nil
     @AppStorage("snDisplayMode") private var snDisplayMode = 0
     @State private var copied = false

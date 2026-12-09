@@ -213,7 +213,7 @@ class CardsHistoryCountQueueTests(unittest.TestCase):
 class CardsHistoryCountSourceTests(unittest.TestCase):
     """Source contracts: Cards faces never decode full history while drawing."""
 
-    def test_cards_faces_use_the_queue_and_previews_stay_immediate(self):
+    def test_cards_faces_use_the_queue_and_only_the_scan_preview_stays_immediate(self):
         content = (ROOT / "ios/CardBal/ContentView.swift").read_text()
         wallet = (ROOT / "ios/CardBal/Views/WalletCardView.swift").read_text()
         detail = (ROOT / "ios/CardBal/Views/SavedCardDetailView.swift").read_text()
@@ -228,9 +228,34 @@ class CardsHistoryCountSourceTests(unittest.TestCase):
         cards = between(content, "struct CardsView: View {", "private struct WalletStackPane: View {")
         self.assertNotIn("immediateHistoryCounts", cards)
         self.assertIn("prioritizesHistory: store.cards.first?.id == card.id", cards)
-        # Scan result, saved-card detail and Customize previews keep immediate chips.
+        # Only the fresh scan result decodes its just-scanned card once for its chips.
         self.assertEqual(content.count("immediateHistoryCounts: { card.immediateWalletHistoryCounts }"), 1)
-        self.assertEqual(detail.count("immediateHistoryCounts: { card.immediateWalletHistoryCounts }"), 2)
+        scan = between(content, "struct ScanHomeView: View {", "struct CardsView: View {")
+        self.assertIn("immediateHistoryCounts: { card.immediateWalletHistoryCounts }", scan)
+        self.assertNotIn("immediateHistoryCounts", detail)
+
+    def test_saved_card_detail_and_customize_never_decode_history_on_the_main_actor(self):
+        """Saved-card detail and Customize are entered and left repeatedly. Their
+        preview chips use the off-main count worker; their lists use the reader."""
+        detail = (ROOT / "ios/CardBal/Views/SavedCardDetailView.swift").read_text()
+        for full_decode in ("immediateWalletHistoryCounts", "immediateHistoryCounts", "card.transactions",
+                            "card.transitHistory", ".unifiedRecentTransactions", "TransitApplicationHistory.decode",
+                            "TransitApplicationHistory.counts", "TransactionDecoderRegistry.", "legacyHistory("):
+            self.assertNotIn(full_decode, detail)
+        saved = between(detail, "struct SavedCardDetailView: View {", "struct CardCustomizeView: View {")
+        customize = detail[detail.index("struct CardCustomizeView: View {"):]
+        preview = between(saved, "private func cardPreviewSection(", ".frame(maxWidth: .infinity)")
+        live = between(customize, "private func livePreview(", ".frame(maxWidth: 300)")
+        for face in (preview, live):
+            self.assertIn("WalletCardView(", face)
+            self.assertIn("prioritizesHistory: true", face)
+        # Without immediate counts, a WalletCardView face reads the shared count scope.
+        wallet = (ROOT / "ios/CardBal/Views/WalletCardView.swift").read_text()
+        body = between(wallet, "struct WalletCardView: View {", "private func face(")
+        self.assertIn("if let immediateHistoryCounts {", body)
+        self.assertIn("WalletCardHistoryCountScope(card: card, priority: prioritizesHistory || isExpanded || isSelected)", body)
+        # Detail rows load off the UI actor through the cancellable reader.
+        self.assertIn("SavedCardHistoryReader(card: card, isEnabled: viewSelection != .settings)", saved)
 
 
 if __name__ == "__main__":
