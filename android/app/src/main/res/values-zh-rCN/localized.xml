@@ -185,6 +185,7 @@
     <string name="text_a38c5517b7c50db6" formatted="false">"在线查询"</string>
     <string name="text_8f174692a154f1e2" formatted="false">"提交前请核对自动填入的代码。车站信息会显示在公开列表中；卡 ID 和设备 ID 不会公开。"</string>
     <string name="text_f007f43b2b65ac1e" formatted="false">"查看交通卡"</string>
+    <string name="text_00f1aa96b08293d7" formatted="false">"正在确认 NFC 是否可用…"</string>
     <string name="text_2b1c4b424ab89ed3" formatted="false">"正在在线查询八达通…请勿移动卡片。"</string>
     <string name="text_2e5f79bb94a8c40b" formatted="false">"正在查询…"</string>
     <string name="text_10436829032f361a" formatted="false">"中国"</string>

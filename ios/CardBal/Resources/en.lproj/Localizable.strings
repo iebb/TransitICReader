@@ -714,6 +714,7 @@
 "NFC active" = "NFC active";
 "NFC idle" = "NFC idle";
 "NFC is not available." = "NFC is not available.";
+"Checking NFC availability…" = "Checking NFC availability…";
 "NFC reader" = "NFC reader";
 "Naha Bus" = "Naha Bus";
 "New Balance" = "New Balance";

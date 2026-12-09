@@ -737,6 +737,7 @@
 "NFC active" = "NFC 활성화";
 "NFC idle" = "NFC 대기 중";
 "NFC is not available." = "NFC를 사용할 수 없습니다.";
+"Checking NFC availability…" = "NFC를 사용할 수 있는지 확인하는 중…";
 "NFC reader" = "NFC 리더";
 "Naha Bus" = "나하 버스";
 "New Balance" = "새 잔액";
