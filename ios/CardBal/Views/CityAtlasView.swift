@@ -536,6 +536,12 @@ private struct CityAtlasView: View {
         cameraRevision &+= 1
     }
 
+    /// At accessibility sizes the city chip row bleeds past the panel's 16 pt
+    /// horizontal padding; standard sizes keep the row inside it.
+    private var chipRowBleed: CGFloat {
+        dynamicTypeSize.isAccessibilitySize ? 16 : 0
+    }
+
     @ViewBuilder
     private var bottomPanel: some View {
         if isLoading {
@@ -657,13 +663,20 @@ private struct CityAtlasView: View {
                             )
                         }
                     }
+                    // The first chip keeps the stats' 16 pt leading inset...
+                    .padding(.horizontal, chipRowBleed)
                 }
+                // ...while the row itself runs to the panel's edges, so the next
+                // chip peeks further and scrolled chips slide under the panel's
+                // rounded edge (clipped by the panel shape below).
+                .padding(.horizontal, -chipRowBleed)
                 // Keep the row at its tallest chip so the stats above, not the
                 // chips, give way when the panel is offered less height.
                 .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 13)
+            .modifier(CityAtlasPanelClip(enabled: dynamicTypeSize.isAccessibilitySize))
             .cityAtlasRail()
         }
     }
@@ -899,6 +912,21 @@ private extension View {
                     .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
             }
             .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
+    }
+}
+
+/// Clips the summary panel's content to the panel's rounded shape, so the city
+/// chip row that bleeds to the panel's edges at accessibility sizes slides under
+/// the rounded edge. Standard sizes are left unclipped.
+private struct CityAtlasPanelClip: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        } else {
+            content
+        }
     }
 }
 
