@@ -62,7 +62,7 @@ val minifiedAndroidTest = providers.gradleProperty("cardbal.minifiedAndroidTest"
 
 val androidTestKeepRules = layout.buildDirectory.file("generated/androidTestKeep/keep.pro")
 
-val appVersionName = providers.gradleProperty("transitic.versionName").orElse("2.8.1").get()
+val appVersionName = providers.gradleProperty("transitic.versionName").orElse("2.8.2").get()
 require(appVersionName.isNotBlank() && appVersionName == appVersionName.trim() &&
     appVersionName.none { it.isISOControl() }) {
     "transitic.versionName must be a nonempty version without surrounding whitespace or control characters"

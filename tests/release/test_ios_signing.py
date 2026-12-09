@@ -358,7 +358,7 @@ else:
         workflow = (ROOT / ".github/workflows/testflight.yml").read_text()
         self.assertIn("permissions:\n  contents: write", workflow)
         self.assertIn("concurrency:\n  group: cardbal-stores\n  cancel-in-progress: false", workflow)
-        self.assertIn("if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/release/ios-2.8.1'", workflow)
+        self.assertIn("if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/release/ios-2.8.2'", workflow)
         bump = workflow.split("name: Bump closed version in repository", 1)[1].split("\n      - ", 1)[0]
         self.assertIn("if: github.ref == 'refs/heads/master' && steps.build.outputs.version_bumped == 'true'", bump)
         self.assertIn("git push origin HEAD:master", bump)
