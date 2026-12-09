@@ -26,6 +26,8 @@ struct RideMapView: View {
     @State private var cameraState = RideMapCameraState()
     @State private var regionCommandRevision = 0
     @State private var screenData = RideMapScreenData.empty
+    @State private var screenDataRevision = 0
+    @State private var scopeCache = RideMapScopeCache()
     @State private var highlightedRouteID: RideMapRoute.ID?
     @State private var selectedPointID: String?
     @State private var bottomPanel: MapBottomPanel = .collapsed
@@ -192,7 +194,7 @@ struct RideMapView: View {
 
     /// Card IDs visible in the current map scope (matches the Cards stat count).
     private var inViewCardIDs: Set<String> {
-        Set(scopedRoutes.map(\.cardID) + scopedPoints.flatMap { $0.hits.map(\.cardID) })
+        scope.cardIDs
     }
 
     /// Cards currently visible on the map, ordered by the store's card order.
@@ -326,7 +328,7 @@ struct RideMapView: View {
         HStack(spacing: 0) {
             statCell(
                 icon: "creditcard",
-                value: "\(Set(scopedRoutes.map(\.cardID) + scopedPoints.flatMap { $0.hits.map(\.cardID) }).count)",
+                value: "\(scope.cardIDs.count)",
                 label: "Cards",
                 isActive: false,
                 action: nil
@@ -355,7 +357,7 @@ struct RideMapView: View {
             thinDivider
             statCell(
                 icon: "list.bullet",
-                value: "\(scopedPoints.reduce(0) { $0 + $1.hits.count })",
+                value: "\(scope.recordCount)",
                 label: "Records",
                 isActive: bottomPanel == .records,
                 action: {
@@ -489,13 +491,14 @@ struct RideMapView: View {
 
     private var recordsPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let totalRecords = scopedPoints.reduce(0) { $0 + $1.hits.count }
+            let totalRecords = scope.recordCount
             panelHeader(title: String(localized: "Records"), subtitle: String(localized: "\(totalRecords) in view")) {
                 withAnimation(.easeInOut(duration: 0.25)) { bottomPanel = .collapsed }
             }
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 8) {
+                // Lazy: a wide view holds hundreds of record groups.
+                LazyVStack(spacing: 8) {
                     if scopedPoints.isEmpty {
                         Text("No records in the current boundary.")
                             .font(.subheadline)
@@ -577,7 +580,7 @@ struct RideMapView: View {
             }
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 8) {
+                LazyVStack(spacing: 8) {
                     ForEach(point.hits) { hit in
                         Button {
                             selectedTransaction = .init(id: hit.id, transaction: hit.transaction, cardFamily: hit.cardFamily)
@@ -648,17 +651,34 @@ struct RideMapView: View {
 
     // MARK: - Data
 
-    private var scopedPoints: [RideMapPoint] {
-        if case .station(let pointID) = bottomPanel,
-           let point = screenData.points.first(where: { $0.id == pointID }) {
+    /// Points, routes and counts in view, computed once per settled region,
+    /// data reload or station change rather than on every body evaluation.
+    private var scope: RideMapScope {
+        var stationID: String?
+        if case .station(let pointID) = bottomPanel { stationID = pointID }
+        let key = RideMapScopeKey(region: region, dataRevision: screenDataRevision, stationID: stationID)
+        return scopeCache.scope(for: key) {
+            let points = computeScopedPoints(stationID: stationID)
+            let routes = computeScopedRoutes(stationID: stationID)
+            return RideMapScope(points: points, routes: routes)
+        }
+    }
+
+    private var scopedPoints: [RideMapPoint] { scope.points }
+
+    private var scopedRoutes: [RideMapRoute] { scope.routes }
+
+    private func computeScopedPoints(stationID: String?) -> [RideMapPoint] {
+        if let stationID,
+           let point = screenData.points.first(where: { $0.id == stationID }) {
             return [point]
         }
         return screenData.points.filter { isVisible($0.coordinate, in: region) }
     }
 
-    private var scopedRoutes: [RideMapRoute] {
-        if case .station(let pointID) = bottomPanel {
-            return screenData.routes.filter { $0.startPointID == pointID || $0.endPointID == pointID }
+    private func computeScopedRoutes(stationID: String?) -> [RideMapRoute] {
+        if let stationID {
+            return screenData.routes.filter { $0.startPointID == stationID || $0.endPointID == stationID }
         }
         return screenData.routes.filter { route in
             route.coordinates.contains { isVisible($0, in: region) }
@@ -690,6 +710,7 @@ struct RideMapView: View {
             return (data, nil)
         }.value
         screenData = result.0
+        screenDataRevision &+= 1
         loadError = result.1
         highlightedRouteID = screenData.routes.first?.id
         selectedPointID = nil
@@ -777,6 +798,54 @@ private struct RideMapCameraSnapshot {
         camera.heading = heading
         camera.pitch = pitch
         return camera
+    }
+}
+
+private struct RideMapScope {
+    var points: [RideMapPoint] = []
+    var routes: [RideMapRoute] = []
+    var cardIDs: Set<String> = []
+    var recordCount = 0
+
+    init() {}
+
+    init(points: [RideMapPoint], routes: [RideMapRoute]) {
+        self.points = points
+        self.routes = routes
+        cardIDs = Set(routes.map(\.cardID) + points.flatMap { $0.hits.map(\.cardID) })
+        recordCount = points.reduce(0) { $0 + $1.hits.count }
+    }
+}
+
+private struct RideMapScopeKey: Equatable {
+    let latitude: Double
+    let longitude: Double
+    let latitudeDelta: Double
+    let longitudeDelta: Double
+    let dataRevision: Int
+    let stationID: String?
+
+    init(region: MKCoordinateRegion, dataRevision: Int, stationID: String?) {
+        latitude = region.center.latitude
+        longitude = region.center.longitude
+        latitudeDelta = region.span.latitudeDelta
+        longitudeDelta = region.span.longitudeDelta
+        self.dataRevision = dataRevision
+        self.stationID = stationID
+    }
+}
+
+// A memo, not state: filling it during body evaluation publishes nothing.
+private final class RideMapScopeCache {
+    private var key: RideMapScopeKey?
+    private var value = RideMapScope()
+
+    func scope(for key: RideMapScopeKey, compute: () -> RideMapScope) -> RideMapScope {
+        if key != self.key {
+            value = compute()
+            self.key = key
+        }
+        return value
     }
 }
 
