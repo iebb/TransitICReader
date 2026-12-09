@@ -333,9 +333,32 @@ enum TransitApplicationHistory {
     }
 
     static func decode(_ apps: [TransitApplication], kind: RawHistoryKind) -> [TransitTransaction] {
+        let (purchases, trips, matchedPurchases) = derive(apps, countsOnly: false)
+        if kind == .transactions { return sortTransactionsByRecency(purchases.map(\.transaction)) }
+        let fallback = purchases.enumerated().compactMap { index, item -> TransitTransaction? in
+            includesFallback(item, matched: matchedPurchases.contains(index)) ? item.transaction : nil
+        }
+        return sortTransactionsByRecency(trips.map(\.transaction) + fallback)
+    }
+
+    static func counts(_ apps: [TransitApplication]) -> (transactions: Int, transit: Int) {
+        let (purchases, trips, matchedPurchases) = derive(apps, countsOnly: true)
+        let transit = purchases.enumerated().reduce(trips.count) { count, element in
+            count + (includesFallback(element.element, matched: matchedPurchases.contains(element.offset)) ? 1 : 0)
+        }
+        return (purchases.count, transit)
+    }
+
+    private static func includesFallback(_ item: Item, matched: Bool) -> Bool {
+        !matched && item.record.isPurchase && (item.app.isCityUnion || item.app.isTUnion)
+    }
+
+    private static func derive(_ apps: [TransitApplication], countsOnly: Bool)
+        -> (purchases: [Item], trips: [Item], matchedPurchases: Set<Int>) {
         var purchases: [Item] = []
         var trips: [Item] = []
         for app in apps {
+            if countsOnly && Task.isCancelled { return ([], [], []) }
             let originalLedger = app.records.filter { $0.kind == .transaction }
             let ledger: [TransitApplicationRecord]
             if ICCardBrand.from(family: app.cardFamily) == .snapperPlus {
@@ -349,6 +372,7 @@ enum TransitApplicationHistory {
             }
             let travel = app.records.filter { $0.kind == .transit }
             for record in ledger + travel {
+                if countsOnly && Task.isCancelled { return ([], [], []) }
                 let context = record.kind == .transit ? travel : ledger
                 let index = context.firstIndex(of: record) ?? 0
                 let decoded: TransitTransaction?
@@ -389,27 +413,27 @@ enum TransitApplicationHistory {
 
         // Evaluate both sides' candidates before enrichment changes provenance.
         // A payment and a gate record must form a unique one-to-one pair.
-        let matchesByTrip = trips.map { trip in
-            purchases.indices.filter { matchesTravel(purchases[$0], trip) }
+        var matchesByTrip = [[Int]]()
+        matchesByTrip.reserveCapacity(trips.count)
+        for trip in trips {
+            if countsOnly && Task.isCancelled { return ([], [], []) }
+            matchesByTrip.append(purchases.indices.filter { matchesTravel(purchases[$0], trip) })
         }
         var matchedPurchases = Set<Int>()
         for tripIndex in trips.indices {
+            if countsOnly && Task.isCancelled { return ([], [], []) }
             let trip = trips[tripIndex]
             let matches = matchesByTrip[tripIndex]
             guard matches.count == 1, let purchaseIndex = matches.first,
                   matchesByTrip.filter({ $0.contains(purchaseIndex) }).count == 1 else { continue }
-            let merged = enriched(purchases[purchaseIndex].transaction, with: trip.transaction)
-            purchases[purchaseIndex].transaction = merged
-            trips[tripIndex].transaction.sourceRecordIDs = merged.sourceRecordIDs
+            if !countsOnly {
+                let merged = enriched(purchases[purchaseIndex].transaction, with: trip.transaction)
+                purchases[purchaseIndex].transaction = merged
+                trips[tripIndex].transaction.sourceRecordIDs = merged.sourceRecordIDs
+            }
             matchedPurchases.insert(purchaseIndex)
         }
-        if kind == .transactions { return sortTransactionsByRecency(purchases.map(\.transaction)) }
-        let fallback = purchases.enumerated().compactMap { index, item -> TransitTransaction? in
-            guard !matchedPurchases.contains(index), item.record.isPurchase,
-                  item.app.isCityUnion || item.app.isTUnion else { return nil }
-            return item.transaction
-        }
-        return sortTransactionsByRecency(trips.map(\.transaction) + fallback)
+        return (purchases, trips, matchedPurchases)
     }
 
     private static func quality(_ tx: TransitTransaction) -> Int {

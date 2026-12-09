@@ -494,7 +494,8 @@ struct ScanHomeView: View {
                         onVisibleTap: {},
                         showDetails: { detailRoute = CardDetailRoute(id: card.id) },
                         showTransactions: { activeHistoryItem = HistorySheetItem(mode: .transactions, card: card) },
-                        showTransit: { activeHistoryItem = HistorySheetItem(mode: .transit, card: card) }
+                        showTransit: { activeHistoryItem = HistorySheetItem(mode: .transit, card: card) },
+                        immediateHistoryCounts: { card.immediateWalletHistoryCounts }
                     )
                 }
             }
@@ -727,6 +728,9 @@ struct CardsView: View {
     @State private var historyModeCardID: String?
     @State private var historyMode: QuickHistorySheet.HistoryMode = .transit
     @State private var isHistoryPaneShown = false
+    // Retain only presentation mode during a same-card count refresh. The
+    // actual history selection stays in historyMode/historyModeCardID.
+    @State private var previousPaneMode: CardHistoryPane.PaneMode?
     // A record opened from the wide history pane. Held here, above the
     // compact/wide branch, so its sheet survives the pane closing on a fold.
     @State private var transactionDetailItem: TransactionDetailSheetItem?
@@ -892,7 +896,8 @@ struct CardsView: View {
                     cardFamily: card.cardFamily,
                     reportCard: card
                 )
-            }
+            },
+            previousMode: $previousPaneMode
         )
         // If an arrangement ever shows only its primary view, the card's
         // history buttons keep opening the sheet so no history is unreachable.
@@ -969,7 +974,8 @@ struct CardsView: View {
             },
             showDetails: { detailRoute = CardDetailRoute(id: card.id) },
             showTransactions: { activeHistoryItem = HistorySheetItem(mode: .transactions, card: card) },
-            showTransit: { activeHistoryItem = HistorySheetItem(mode: .transit, card: card) }
+            showTransit: { activeHistoryItem = HistorySheetItem(mode: .transit, card: card) },
+            prioritizesHistory: store.cards.first?.id == card.id
         )
     }
 
@@ -1100,36 +1106,61 @@ private struct CardHistoryPane: View {
     /// Rows hand their record to CardsView, which presents the detail sheet.
     let openDetails: (TransitTransaction) -> Void
 
+    // Keep the currently displayed mode (not count values) through a same-card
+    // refresh so a pending count does not tear down the existing history list.
+    @Binding var previousMode: PaneMode?
+    struct PaneMode {
+        let cardID: String
+        let mode: QuickHistorySheet.HistoryMode
+        let hasPicker: Bool
+    }
+
     var body: some View {
-        let hasTransactions = !card.transactions.isEmpty
-        let hasTransit = !card.transitHistory.isEmpty
-        content(hasTransactions: hasTransactions, hasTransit: hasTransit)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(uiColor: .systemBackground))
+        WalletCardHistoryCountScope(card: card, priority: true) { counts in
+            let readyMode = counts.flatMap { counts -> PaneMode? in
+                let hasTransactions = counts.transactions > 0
+                let hasTransit = counts.transit > 0
+                guard hasTransactions || hasTransit else { return nil }
+                return PaneMode(cardID: card.id,
+                                mode: resolvedMode(hasTransactions: hasTransactions, hasTransit: hasTransit),
+                                hasPicker: hasTransactions && hasTransit)
+            }
+            let displayedMode = counts == nil && previousMode?.cardID == card.id ? previousMode : readyMode
+            content(displayedMode: displayedMode, pending: counts == nil)
+                .onChange(of: card.id) { _ in previousMode = readyMode }
+                .onChange(of: counts) { value in
+                    if value != nil { previousMode = readyMode }
+                }
+                .onChange(of: storedMode) { _ in
+                    if counts != nil { previousMode = readyMode }
+                }
+                .onAppear {
+                    if counts != nil { previousMode = readyMode }
+                }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemBackground))
     }
 
     @ViewBuilder
-    private func content(hasTransactions: Bool, hasTransit: Bool) -> some View {
-        if hasTransactions || hasTransit {
+    private func content(displayedMode: PaneMode?, pending: Bool) -> some View {
+        if let displayedMode {
             VStack(spacing: 0) {
-                if hasTransactions && hasTransit {
-                    modePicker(selection: resolvedMode(hasTransactions: hasTransactions, hasTransit: hasTransit))
+                if !pending && displayedMode.hasPicker {
+                    modePicker(selection: displayedMode.mode)
                 }
                 CardHistoryList(
-                    mode: resolvedMode(hasTransactions: hasTransactions, hasTransit: hasTransit),
+                    mode: displayedMode.mode,
                     card: card,
                     store: store,
                     appearance: .pane,
                     onOpenDetails: openDetails
                 )
-                // Under the switch, the list starts 20 points below it (the
-                // switch's own bottom padding), not after the grouped list's
-                // default top spacing as well.
-                .modifier(TrimmedPaneListTop(isTrimmed: hasTransactions && hasTransit))
-                // A newly selected card starts at the top; otherwise the list
-                // keeps its identity and scroll position through resizing.
+                .modifier(TrimmedPaneListTop(isTrimmed: displayedMode.hasPicker))
                 .id(card.id)
             }
+        } else if pending {
+            ProgressView()
         } else {
             emptyState
         }

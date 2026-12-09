@@ -18,6 +18,29 @@ struct WalletCardLayout: Layout {
     }
 }
 
+/// The wide pane and its card face subscribe independently to the same exact
+/// key. The queue coalesces their decode and reuses an already ready result.
+@MainActor
+struct WalletCardHistoryCountScope<Content: View>: View {
+    let card: SavedCardRecord
+    let priority: Bool
+    @ViewBuilder let content: (WalletCardHistoryCounts?) -> Content
+    @ObservedObject private var queue = WalletCardHistoryQueue.shared
+    @StateObject private var request = WalletCardHistoryRequest()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        let input = WalletCardHistoryInput(card: card, environment: queue.environment)
+        content(request.counts(for: input))
+            .onAppear { queue.attach(request, input: input, priority: priority) }
+            .onChange(of: input) { queue.change(request, input: $0, priority: priority) }
+            .onChange(of: priority) { queue.change(request, input: input, priority: $0) }
+            .onDisappear { queue.detach(request) }
+            .onChange(of: scenePhase) { if $0 == .active { queue.refreshEnvironment() } }
+    }
+}
+
+@MainActor
 struct WalletCardView: View {
     private let cardCornerRadius: CGFloat = 22
     let card: SavedCardRecord
@@ -32,6 +55,9 @@ struct WalletCardView: View {
     /// The front card of the wide Cards stack. Only the title/balance element
     /// carries the selected trait, not each of the card's buttons.
     var isSelected: Bool = false
+    var prioritizesHistory: Bool = false
+    /// Non-Cards previews keep the same immediate history chips as before.
+    var immediateHistoryCounts: (() -> WalletCardHistoryCounts)? = nil
     @AppStorage("snDisplayMode") private var snDisplayMode = 0
     @State private var copied = false
 
@@ -53,6 +79,16 @@ struct WalletCardView: View {
     private var balanceTextColor: Color { .white }
 
     var body: some View {
+        if let immediateHistoryCounts {
+            face { immediateHistoryCounts() }
+        } else {
+            WalletCardHistoryCountScope(card: card, priority: prioritizesHistory || isExpanded || isSelected) { counts in
+                face { counts }
+            }
+        }
+    }
+
+    private func face(resolveCounts: @escaping () -> WalletCardHistoryCounts?) -> some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let dynamicRadius = width / 27.0
@@ -183,12 +219,10 @@ struct WalletCardView: View {
 
                     Spacer()
 
-                    let transactionCount = card.transactions.count
-                    let transitCount = card.transitHistory.count
-
+                    let counts = resolveCounts()
                     HStack(alignment: .bottom) {
                         HStack(spacing: 8) {
-                            if transactionCount > 0 {
+                            if let transactionCount = counts?.transactions, transactionCount > 0 {
                                 historyButton(
                                     systemImage: "list.bullet",
                                     count: transactionCount,
@@ -196,7 +230,7 @@ struct WalletCardView: View {
                                     action: showTransactions
                                 )
                             }
-                            if transitCount > 0 {
+                            if let transitCount = counts?.transit, transitCount > 0 {
                                 historyButton(
                                     systemImage: "tram.fill",
                                     count: transitCount,
@@ -242,6 +276,7 @@ struct WalletCardView: View {
             }
         }
         .frame(height: cardHeight)
+
     }
 
     private func historyButton(systemImage: String, count: Int, label: String, action: @escaping () -> Void) -> some View {
