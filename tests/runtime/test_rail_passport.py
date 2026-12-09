@@ -135,6 +135,19 @@ class RailPassportTests(unittest.TestCase):
         self.assertIn("let summaryPriority: Double = dynamicTypeSize.isAccessibilitySize ? 1 : 0", atlas)
         self.assertEqual(compact.count(".layoutPriority(summaryPriority)"), 2)
 
+    def test_accessibility_city_chip_row_bleeds_to_the_panel_edges(self):
+        atlas = (IOS / "Views/CityAtlasView.swift").read_text()
+        self.assertIn("dynamicTypeSize.isAccessibilitySize ? 16 : 0", section(atlas, "    private var chipRowBleed: CGFloat {", "    @ViewBuilder"))
+        chips = section(atlas, "                ScrollView(.horizontal, showsIndicators: false) {", "    @MainActor")
+        # First chip keeps the stats' inset; the row runs past the panel padding.
+        self.assertIn(".padding(.horizontal, chipRowBleed)", chips)
+        self.assertIn(".padding(.horizontal, -chipRowBleed)", chips)
+        # Scrolled chips are clipped by the panel's rounded shape at accessibility sizes only.
+        self.assertIn(".modifier(CityAtlasPanelClip(enabled: dynamicTypeSize.isAccessibilitySize))", chips)
+        clip = section(atlas, "private struct CityAtlasPanelClip: ViewModifier {", "// MARK: - Map")
+        self.assertIn("content.clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))", clip)
+        self.assertIn("RoundedRectangle(cornerRadius: 22, style: .continuous)", section(atlas, "    func cityAtlasRail() -> some View {", "// MARK: - Map"))
+
     def test_atlas_header_controls_offer_the_large_content_viewer(self):
         atlas = (IOS / "Views/CityAtlasView.swift").read_text()
         controls = section(atlas, "    private var atlasHeaderControls: some View {", "    private func focusSelection(")
