@@ -194,7 +194,8 @@ final class Wallet {
     var deletedCards: [String: Date] = [:]
     func autoApplyPresetIfMatching(id: String) {}
     func markMapDataChanged() {}
-    func save() {}
+    var railPassportErasePending = false
+    func save(passportChanged: Bool = false, passportErased: Bool = false) {}
     func mergeRawRecords(existing: [String], incoming: [String], family: String, technology: String, kind: RawHistoryKind) -> [String] { existing + incoming }
 '''+upsert+'''\n}\nextension TransitCardSnapshot {\n'''+storage_id+'''\n}\n'''
         main = r'''

@@ -161,6 +161,9 @@
 		B01B52A905A275299B47932E = {isa = PBXBuildFile; fileRef = 032F5ADE92B8C04EF6E08213; };
         E9B6FB9D778260C12C2FBBE5 = {isa = PBXBuildFile; fileRef = 5174F1EE9FFF74DFF5210C4D; platformFilters = (ios); settings = {ATTRIBUTES = (RemoveHeadersOnCopy); }; };
         6E0319097D3C5AD2594A7801 = {isa = PBXBuildFile; fileRef = 523555682546B09E217AE641; };
+		4417A1100000000000000007 /* RailPassportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4417A1100000000000000006 /* RailPassportView.swift */; };
+		4417A1100000000000000009 /* RailPassport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4417A1100000000000000008 /* RailPassport.swift */; };
+		4417A1100000000000000001 /* RailPassport.strings in Resources */ = {isa = PBXBuildFile; fileRef = 4417A1100000000000000000 /* RailPassport.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -268,6 +271,12 @@
         EC275535A6EB3A1B4B82034F = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "ja"; path = "ios/CardBalClip/ja.lproj/InfoPlist.strings"; sourceTree = SOURCE_ROOT; };
         4AD0945E467A9FD8A9D87E30 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "ko"; path = "ios/CardBalClip/ko.lproj/InfoPlist.strings"; sourceTree = SOURCE_ROOT; };
         D659AF366C9A7F70FBD17367 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "ios/CardBalClip/zh-Hans.lproj/InfoPlist.strings"; sourceTree = SOURCE_ROOT; };
+		4417A1100000000000000006 /* RailPassportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RailPassportView.swift; sourceTree = "<group>"; };
+		4417A1100000000000000008 /* RailPassport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RailPassport.swift; sourceTree = "<group>"; };
+		4417A1100000000000000002 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "en.lproj/RailPassport.strings"; sourceTree = "<group>"; };
+		4417A1100000000000000003 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "ja"; path = "ja.lproj/RailPassport.strings"; sourceTree = "<group>"; };
+		4417A1100000000000000004 /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "ko"; path = "ko.lproj/RailPassport.strings"; sourceTree = "<group>"; };
+		4417A1100000000000000005 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/RailPassport.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -297,6 +306,7 @@
 			children = (
 				8C4691F92F6F2ACB0071B6C4 /* CardWalletStore.swift */,
 				8C4691FA2F6F2ACB0071B6C4 /* SavedCardRecord.swift */,
+				4417A1100000000000000008 /* RailPassport.swift */,
 				E1A7B0C02F7A3D0100A1B2C2 /* TripReaderBackup.swift */,
 				C4F0CE0A0000000000000001 /* RemoteCardFaceCatalog.swift */,
 			);
@@ -343,6 +353,7 @@
 			isa = PBXGroup;
 			children = (
 				D4A120002F6F2ACB0071B6C4 /* CityAtlasView.swift */,
+				4417A1100000000000000006 /* RailPassportView.swift */,
 				8C4692002F6F2ACB0071B6C4 /* FeliCaSNScannerView.swift */,
 				8D7A11002F6F2ACB0071B6C4 /* RideMapView.swift */,
 				8C4692012F6F2ACB0071B6C4 /* SavedCardDetailView.swift */,
@@ -366,6 +377,7 @@
 				C5FA5F66F7A76B1DBE3164F6 /* JPBusCodes.csv */,
 				0A9B9E8A6B5A4A8E9F001002 /* InfoPlist.strings */,
 				B92C7A81DE3948B73C63013F /* Localizable.strings */,
+				4417A1100000000000000000 /* RailPassport.strings */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -631,6 +643,7 @@
 				2DA577E350BCEA8A2C398B6A /* JPStationCodes.csv in Resources */,
 				CDFAA81F6C21D295FF39685D /* JPBusCodes.csv in Resources */,
 				9C4A3EE3F8BC44B67D8D33AC /* Localizable.strings in Resources */,
+				4417A1100000000000000001 /* RailPassport.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -680,10 +693,12 @@
 				8C4692062F6F2ACB0071B6C4 /* CardWalletStore.swift in Sources */,
 				E1A7B0C02F7A3D0100A1B2C1 /* TripReaderBackup.swift in Sources */,
 				8C4692082F6F2ACB0071B6C4 /* SavedCardRecord.swift in Sources */,
+				4417A1100000000000000009 /* RailPassport.swift in Sources */,
 				C4F0CE0A0000000000000002 /* RemoteCardFaceCatalog.swift in Sources */,
 				8C4692092F6F2ACB0071B6C4 /* WalletCardView.swift in Sources */,
 				8C46920A2F6F2ACB0071B6C4 /* SavedCardDetailView.swift in Sources */,
 				D4A120012F6F2ACB0071B6C4 /* CityAtlasView.swift in Sources */,
+				4417A1100000000000000007 /* RailPassportView.swift in Sources */,
 				8D7A11012F6F2ACB0071B6C4 /* RideMapView.swift in Sources */,
 				8C46920B2F6F2ACB0071B6C4 /* FeliCaSNScannerView.swift in Sources */,
 				8C46920C2F6F2ACB0071B6C4 /* NFCUtils.swift in Sources */,
@@ -743,6 +758,17 @@
 			sourceTree = "<group>";
 		};
         523555682546B09E217AE641 = {isa = PBXVariantGroup; children = (1D1B1C9C333954B300438EC7,EC275535A6EB3A1B4B82034F,4AD0945E467A9FD8A9D87E30,D659AF366C9A7F70FBD17367); name = InfoPlist.strings; sourceTree = "<group>"; };
+		4417A1100000000000000000 /* RailPassport.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				4417A1100000000000000002 /* en */,
+				4417A1100000000000000003 /* ja */,
+				4417A1100000000000000004 /* ko */,
+				4417A1100000000000000005 /* zh-Hans */,
+			);
+			name = RailPassport.strings;
+			sourceTree = "<group>";
+		};
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
