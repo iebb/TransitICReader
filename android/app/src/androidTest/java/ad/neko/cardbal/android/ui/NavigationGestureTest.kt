@@ -1,6 +1,7 @@
 package ad.neko.cardbal.android.ui
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +35,7 @@ import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import ad.neko.cardbal.android.MainActivity
 import ad.neko.cardbal.android.data.CardBackupData
+import ad.neko.cardbal.android.data.CardWalletRepository
 import ad.neko.cardbal.android.data.SavedCardColor
 import ad.neko.cardbal.android.data.SavedCardRecord
 import ad.neko.cardbal.android.data.TransitTransaction
@@ -227,38 +229,81 @@ class CardDetailGestureTest {
     }
 }
 
-class AppBackNavigationTest {
-    @get:Rule
-    val compose = createEmptyComposeRule()
-
+/**
+ * Opens CardBal on a made-up wallet holding only [cards], then puts the device's wallet back.
+ *
+ * Debuggable builds load it as the development sample wallet, a separate database. Release-type
+ * builds (minifiedCheck, the R8 output) ignore that launch extra, so there the test sets the real
+ * wallet aside through the app's own export and import and restores it afterwards. The backup is
+ * also written to a file first, so a crashed run's wallet comes back on the next run.
+ */
+private class TestWallet(private val cards: List<SavedCardRecord>) {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val sampleFile = File(context.filesDir, "development/sample-wallet.json")
+    private val walletBackup = File(context.noBackupFilesDir, "ui-test-wallet-backup.json")
     private var previousSamples: ByteArray? = null
-    private var scenario: ActivityScenario<MainActivity>? = null
+    var scenario: ActivityScenario<MainActivity>? = null
+        private set
 
-    private fun text(key: String) = context.tr(key)
-
-    private fun tab(name: String) = compose.onNode(hasText(text(name)) and isSelectable())
-
-    @Before
-    fun launchSampleWallet() {
-        assumeTrue("Sample-wallet navigation tests require an emulator", Build.HARDWARE in setOf("goldfish", "ranchu"))
-        previousSamples = sampleFile.takeIf { it.isFile }?.readBytes()
-        sampleFile.parentFile!!.mkdirs()
-        sampleFile.writeText(Json.encodeToString(CardBackupData(cards = listOf(testCard()))))
+    fun launch() {
+        assumeTrue("Wallet UI tests require an emulator", Build.HARDWARE in setOf("goldfish", "ranchu"))
+        val testBackup = Json.encodeToString(CardBackupData(cards = cards)).toByteArray()
+        if (debuggable) {
+            previousSamples = sampleFile.takeIf { it.isFile }?.readBytes()
+            sampleFile.parentFile!!.mkdirs()
+            sampleFile.writeBytes(testBackup)
+        } else {
+            restoreWallet()
+            val wallet = CardWalletRepository(context)
+            walletBackup.writeBytes(wallet.exportBackup())
+            replaceWallet(wallet, testBackup)
+        }
         scenario = ActivityScenario.launch(
             Intent(context, MainActivity::class.java)
                 .putExtra("cardbal.developmentSamples", true),
         )
     }
 
-    @After
-    fun closeSampleWallet() {
-        scenario?.close()
-        if (scenario != null) {
+    fun close() {
+        val launched = scenario
+        launched?.close()
+        if (!debuggable) {
+            restoreWallet()
+        } else if (launched != null) {
             previousSamples?.let(sampleFile::writeBytes) ?: sampleFile.delete()
         }
     }
+
+    private fun restoreWallet() {
+        if (!walletBackup.isFile) return
+        replaceWallet(CardWalletRepository(context), walletBackup.readBytes())
+        walletBackup.delete()
+    }
+
+    private fun replaceWallet(wallet: CardWalletRepository, backup: ByteArray) {
+        wallet.cards.value.forEach { wallet.delete(it.id) }
+        wallet.importBackup(backup)
+    }
+}
+
+class AppBackNavigationTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val wallet = TestWallet(listOf(testCard()))
+    private val scenario get() = wallet.scenario
+
+    private fun text(key: String) = context.tr(key)
+
+    private fun tab(name: String) = compose.onNode(hasText(text(name)) and isSelectable())
+
+    @Before
+    fun launchSampleWallet() = wallet.launch()
+
+    @After
+    fun closeSampleWallet() = wallet.close()
 
     @Test
     fun backFromEachTopLevelTabReturnsToScan() {
@@ -320,31 +365,15 @@ class WalletStackLayoutTest {
     val compose = createEmptyComposeRule()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val sampleFile = File(context.filesDir, "development/sample-wallet.json")
-    private var previousSamples: ByteArray? = null
-    private var scenario: ActivityScenario<MainActivity>? = null
+    private val wallet = TestWallet((1..8).map(::testCard))
 
     private fun text(key: String) = context.tr(key)
 
     @Before
-    fun launchLargeSampleWallet() {
-        assumeTrue("Sample-wallet layout tests require an emulator", Build.HARDWARE in setOf("goldfish", "ranchu"))
-        previousSamples = sampleFile.takeIf { it.isFile }?.readBytes()
-        sampleFile.parentFile!!.mkdirs()
-        sampleFile.writeText(Json.encodeToString(CardBackupData(cards = (1..8).map(::testCard))))
-        scenario = ActivityScenario.launch(
-            Intent(context, MainActivity::class.java)
-                .putExtra("cardbal.developmentSamples", true),
-        )
-    }
+    fun launchLargeSampleWallet() = wallet.launch()
 
     @After
-    fun closeSampleWallet() {
-        scenario?.close()
-        if (scenario != null) {
-            previousSamples?.let(sampleFile::writeBytes) ?: sampleFile.delete()
-        }
-    }
+    fun closeSampleWallet() = wallet.close()
 
     @Test
     fun detailsSitBetweenSelectedCardAndStackWithoutScrolling() {
