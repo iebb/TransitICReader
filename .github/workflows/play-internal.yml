@@ -1,5 +1,5 @@
 name: Google Play internal
-run-name: Google Play internal upload ${{ inputs.version || 'repository version' }}
+run-name: ${{ (inputs.listing_5608 || 'off') != 'off' && format('Google Play listing diagnostic 5608 ({0})', inputs.listing_5608) || format('Google Play internal upload {0}', inputs.version || 'repository version') }}
 
 on:
   workflow_dispatch:
@@ -8,6 +8,15 @@ on:
         description: 'Marketing version; blank uses the version in the app projects'
         required: false
         type: string
+      listing_5608:
+        description: 'One-off Play store listing change 5608: read or apply (leave version blank)'
+        required: false
+        type: choice
+        options:
+          - 'off'
+          - read
+          - apply
+        default: 'off'
 
 permissions:
   contents: read
@@ -17,8 +26,58 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  listing-5608:
+    if: github.event_name == 'workflow_dispatch' && (inputs.listing_5608 == 'read' || inputs.listing_5608 == 'apply')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Require the fresh diagnostic dispatch and exact approved ref
+        shell: bash
+        env:
+          APPROVED_SHA: ${{ vars.CARDBAL_PLAY_LISTING_5608_SHA }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/diagnostic/play-listing-5608 ||
+                "$GITHUB_RUN_ATTEMPT" != 1 || -n "$RELEASE_VERSION" ||
+                ! "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ||
+                "$GITHUB_SHA" != "$APPROVED_SHA" || "$WORKFLOW_SHA" != "$APPROVED_SHA" ]]; then
+            echo 'Diagnostic dispatch was not approved for this ref, SHA, and attempt.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify checked-out commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python3 -m pip install -r android/tools/requirements-play.txt
+      - name: Test Play helpers
+        run: python3 -m unittest discover -s android/tools/tests -v
+      - name: Read listings, or replace only the approved full descriptions
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          LISTING_MODE: ${{ inputs.listing_5608 }}
+        shell: bash
+        run: |
+          if [[ "$LISTING_MODE" == read ]]; then
+            python3 -m android.tools.play_listing_5608 read --out build/play-listing-5608/listings.json
+          else
+            python3 -m android.tools.play_listing_5608 apply --file android/tools/play_listing_5608.json \
+              --out build/play-listing-5608/apply.json
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: play-listing-5608-${{ inputs.listing_5608 }}
+          path: build/play-listing-5608/
+          if-no-files-found: error
+          retention-days: 14
+
   android:
-    if: github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master' && (inputs.listing_5608 || 'off') == 'off'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
