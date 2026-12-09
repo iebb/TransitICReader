@@ -53,6 +53,25 @@ class RideCameraStateTests(unittest.TestCase):
         self.assertIn("coordinator.isActive = false", source)
         self.assertIn("mapView.delegate = nil", source)
 
+    def test_region_is_published_when_a_move_settles(self):
+        source = SOURCE.read_text()
+        live = declaration(source, "func mapViewDidChangeVisibleRegion")
+        self.assertIn("captureViewport(from: mapView, publishRegion: false)", live)
+        self.assertNotIn("region =", live)
+        settled = declaration(source, "func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool)")
+        self.assertIn("captureViewport(from: mapView)", settled)
+        capture = declaration(source, "private func captureViewport")
+        self.assertIn("publishRegion: Bool = true", capture)
+        self.assertIn("if publishRegion, !region(mapView.region, approximatelyEqualTo: region)", capture)
+
+    def test_update_moves_the_map_only_for_new_commands(self):
+        source = SOURCE.read_text()
+        update = declaration(source, "func updateUIView(_ mapView: MKMapView")
+        self.assertIn("} else if coordinator.appliedCommandRevision != regionCommandRevision {", update)
+        self.assertEqual(update.count("mapView.setRegion("), 1)
+        guarded = update.index("coordinator.appliedCommandRevision != regionCommandRevision")
+        self.assertLess(guarded, update.index("mapView.setRegion(region, animated: true)"))
+
     @unittest.skipUnless(shutil.which("swift"), "Swift CLI unavailable; source contracts still run")
     def test_extracted_production_camera_logic(self):
         source = SOURCE.read_text()
@@ -120,6 +139,7 @@ private final class Coordinator {
     __CAPTURE__
     __EQUALITY__
     func receive(_ map: MKMapView) { captureViewport(from: map) }
+    func receiveLive(_ map: MKMapView) { captureViewport(from: map, publishRegion: false) }
 }
 func check(_ condition: @autoclosure () -> Bool, _ label: String) {
     if !condition() { fatalError(label) }
@@ -157,9 +177,18 @@ c.regionCommandRevision = 5
 c.receive(stale)
 check(c.cameraState.snapshot!.altitude == 12345, "callback before command application ignored")
 c.regionCommandRevision = 4
+let panned = MKMapView()
+panned.camera.altitude = 777
+panned.region.center = CLLocationCoordinate2D(latitude: 40, longitude: 140)
+let beforePan = c.region
+c.receiveLive(panned)
+check(c.cameraState.snapshot!.altitude == 777, "live frames keep the camera snapshot")
+check(c.region.center.latitude == beforePan.center.latitude, "live frames do not publish the region")
+c.receive(panned)
+check(c.region.center.latitude == 40 && c.region.center.longitude == 140, "settled move publishes the region")
 c.isActive = false
 c.receive(stale)
-check(c.cameraState.snapshot!.altitude == 12345, "dismantled callback ignored")
+check(c.cameraState.snapshot!.altitude == 777, "dismantled callback ignored")
 print("PASS: full camera, nonzero viewport, new focus, feedback and teardown guards")
 }
 runTests()

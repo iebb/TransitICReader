@@ -890,7 +890,10 @@ private struct RideMapRepresentable: UIViewRepresentable {
 
         if coordinator.needsInitialViewport {
             mapView.setNeedsLayout()
-        } else {
+        } else if coordinator.appliedCommandRevision != regionCommandRevision {
+            // Only an explicit focus command moves the map. The region binding
+            // lags a live pan until it ends, so comparing it with the map on
+            // every update would snap the camera back mid-gesture.
             coordinator.appliedCommandRevision = regionCommandRevision
             if !coordinator.region(region, approximatelyEqualTo: mapView.region) {
                 mapView.setRegion(region, animated: true)
@@ -950,13 +953,15 @@ private struct RideMapRepresentable: UIViewRepresentable {
             return true
         }
 
-        private func captureViewport(from mapView: MKMapView) {
+        /// Keeps the camera snapshot live; publishes the region to SwiftUI
+        /// (in-view counts, lists) only when asked, i.e. once a move settles.
+        private func captureViewport(from mapView: MKMapView, publishRegion: Bool = true) {
             guard isActive, !needsInitialViewport, !isApplyingViewport,
                   appliedCommandRevision == regionCommandRevision else { return }
             cameraState.snapshot = RideMapCameraSnapshot(
                 camera: mapView.camera, commandRevision: regionCommandRevision
             )
-            if !region(mapView.region, approximatelyEqualTo: region) {
+            if publishRegion, !region(mapView.region, approximatelyEqualTo: region) {
                 region = mapView.region
             }
         }
@@ -1039,8 +1044,13 @@ private struct RideMapRepresentable: UIViewRepresentable {
         }
 
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
-            captureViewport(from: mapView)
+            // Fires every frame of a pan: no SwiftUI state writes here.
+            captureViewport(from: mapView, publishRegion: false)
             updateLabelVisibility(on: mapView)
+        }
+
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            captureViewport(from: mapView)
         }
 
         func updateLabelVisibility(on mapView: MKMapView) {
