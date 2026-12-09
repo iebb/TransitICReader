@@ -79,6 +79,7 @@ struct RailPassportView: View {
         .tint(palette.accent)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+        .modifier(PassportSheetSizing(accessibilitySize: dynamicTypeSize.isAccessibilitySize))
     }
 
     private var doneToolbar: some ToolbarContent {
@@ -320,6 +321,26 @@ private struct PassportStampInk: View {
             .frame(maxWidth: size, maxHeight: size, alignment: .leading)
             .foregroundStyle(palette.ink.opacity(earned || palette.increasedContrast ? 1 : 0.62))
             .accessibilityHidden(true)
+    }
+}
+
+/// iPad: at accessibility text sizes the Passport is a page-size sheet, so
+/// several stamps fit before scrolling; standard sizes keep the form sheet.
+/// The content column stays capped at 560 pt either way. iPhone sheets are
+/// full width at every size, and iOS 16–17 keep the system sheet.
+private struct PassportSheetSizing: ViewModifier {
+    let accessibilitySize: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            if accessibilitySize {
+                content.presentationSizing(.page)
+            } else {
+                content.presentationSizing(.form)
+            }
+        } else {
+            content
+        }
     }
 }
 

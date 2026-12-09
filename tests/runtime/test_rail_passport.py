@@ -105,6 +105,18 @@ class RailPassportTests(unittest.TestCase):
         self.assertIn(".accessibilityElement(children: .ignore)", checking)
         self.assertIn('.accessibilityLabel(Text("Checking saved rides…", tableName: "RailPassport"))', checking)
 
+    def test_accessibility_sizes_present_the_passport_as_a_page_sheet(self):
+        source = (IOS / "Views/RailPassportView.swift").read_text()
+        self.assertIn(
+            ".modifier(PassportSheetSizing(accessibilitySize: dynamicTypeSize.isAccessibilitySize))", source
+        )
+        sizing = section(source, "private struct PassportSheetSizing: ViewModifier {", "private struct PassportCardSurface")
+        self.assertIn("if #available(iOS 18.0, *) {", sizing)
+        self.assertIn("content.presentationSizing(.page)", sizing)
+        self.assertIn("content.presentationSizing(.form)", sizing)
+        # The 560 pt content cap still applies inside the page sheet.
+        self.assertIn(".frame(maxWidth: 560, alignment: .leading)", source)
+
     def test_atlas_header_controls_offer_the_large_content_viewer(self):
         atlas = (IOS / "Views/CityAtlasView.swift").read_text()
         controls = section(atlas, "    private var atlasHeaderControls: some View {", "    private func focusSelection(")
