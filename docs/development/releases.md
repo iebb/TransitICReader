@@ -163,7 +163,9 @@ the manual store jobs. The public CI workflow does not reference them.
 | `ASC_ISSUER_ID` | Required for a team API key; unused for an individual key |
 | `IOS_CERTIFICATE_P12_BASE64`, `IOS_CERTIFICATE_PASSWORD` | Matching Apple Distribution identity |
 | `MACOS_SIGNING_BUNDLE_BASE64`, `MACOS_SIGNING_BUNDLE_PASSWORD` | Encrypted Developer ID identity and Mac Catalyst profile for the macOS release |
-| `IOS_PROVISION_PROFILE_BASE64` | CardBal App Store provisioning profile |
+| `IOS_VALIDATION_PARENT_PROFILE_BASE64` | CardBal (`ad.neko.cardbal`) App Store profile with the App Clip association; the TestFlight archive step passes it to `ios_archive.sh` as `IOS_PROVISION_PROFILE_BASE64` |
+| `IOS_CLIP_PROVISION_PROFILE_BASE64` | Distinct CardBal App Clip (`ad.neko.cardbal.Clip`) App Store profile; exposed only to the iOS archive step |
+| `IOS_PROVISION_PROFILE_BASE64` | Earlier CardBal App Store profile; the TestFlight workflow no longer reads this secret |
 | `FIREBASE_GOOGLE_SERVICE_INFO_PLIST_BASE64` | Optional existing iOS Firebase configuration |
 | `FIREBASE_GOOGLE_SERVICES_JSON_BASE64` | Optional Android Firebase configuration (base64 of `google-services.json`) |
 | `ANDROID_UPLOAD_KEYSTORE_BASE64` | Existing Android upload keystore |
@@ -187,8 +189,8 @@ with file mode `600`; keep the directory private. Apple permits only one
 download, so retain that local copy outside the repository.
 
 App and team identifiers remain those configured in the app projects.
-Renew the Apple distribution certificate/profile before expiry and replace the
-corresponding secrets. Private keys, passwords and service-account JSON must
+Renew the Apple Distribution certificate and both iOS profiles before expiry,
+and replace the corresponding secrets together when the certificate changes. Private keys, passwords and service-account JSON must
 remain outside Git. Temporary signing keychains, profiles and credential files
 are removed after use.
 

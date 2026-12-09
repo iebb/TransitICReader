@@ -74,12 +74,17 @@ jobs:
       - name: Test shared tools and Swift readers
         run: python3 -m unittest discover -s tests -t .
       - name: Archive and export signed iOS app
+        # Signs CardBal and its embedded App Clip with their own App Store
+        # profiles, then audits both bundles and their dSYMs in the archive
+        # and IPA before anything is kept or uploaded.
         env:
           RELEASE_VERSION: ${{ steps.build.outputs.ios_version }}
           IOS_BUILD_NUMBER: ${{ steps.build.outputs.ios_build }}
+          IOS_VALIDATE_ONLY: 'false'
           IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_VALIDATION_PARENT_PROFILE_BASE64 }}
+          IOS_CLIP_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_CLIP_PROVISION_PROFILE_BASE64 }}
           FIREBASE_GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.FIREBASE_GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
           OCTOPUS_ENQUIRY_BASE_URL: ${{ secrets.OCTOPUS_ENQUIRY_BASE_URL }}
         run: bash tools/release/ios_archive.sh
@@ -87,8 +92,9 @@ jobs:
         with:
           name: ios-${{ steps.build.outputs.ios_version }}-${{ steps.build.outputs.ios_build }}
           path: |
-            build/ios/export/*.ipa
+            build/ios/export/CardBal.ipa
             build/ios/CardBal.xcarchive/dSYMs
+          if-no-files-found: error
           retention-days: 14
       - name: Upload to TestFlight
         env:
@@ -102,3 +108,6 @@ jobs:
           RELEASE_VERSION: ${{ steps.build.outputs.ios_version }}
           IOS_BUILD_NUMBER: ${{ steps.build.outputs.ios_build }}
         run: echo "Uploaded iOS $RELEASE_VERSION ($IOS_BUILD_NUMBER) to TestFlight. Apple processing may still be pending." >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove local iOS build outputs
+        if: ${{ always() }}
+        run: rm -rf -- build/ios
