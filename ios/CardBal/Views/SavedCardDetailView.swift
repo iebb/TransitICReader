@@ -147,7 +147,8 @@ struct SavedCardDetailView: View {
                     onVisibleTap: {},
                     showDetails: {},
                     showTransactions: { activeHistoryItem = HistorySheetItem(mode: .transactions, card: card) },
-                    showTransit: { activeHistoryItem = HistorySheetItem(mode: .transit, card: card) }
+                    showTransit: { activeHistoryItem = HistorySheetItem(mode: .transit, card: card) },
+                    immediateHistoryCounts: { card.immediateWalletHistoryCounts }
                 )
             }
         }
@@ -522,7 +523,8 @@ struct CardCustomizeView: View {
                     onVisibleTap: {},
                     showDetails: {},
                     showTransactions: {},
-                    showTransit: {}
+                    showTransit: {},
+                    immediateHistoryCounts: { card.immediateWalletHistoryCounts }
                 )
             }
         }

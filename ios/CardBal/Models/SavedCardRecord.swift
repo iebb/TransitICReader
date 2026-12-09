@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -196,17 +197,32 @@ struct SavedCardRecord: Codable, Hashable, Identifiable {
 
 
     var transactions: [TransitTransaction] {
-        if !applicationSnapshots.isEmpty { return TransitApplicationHistory.decode(applicationSnapshots, kind: .transactions) }
-        return rawTransactions.enumerated().compactMap { idx, hex in
-            TransactionDecoderRegistry.decode(raw: hex, family: cardFamily, technology: technology, context: rawTransactions, at: idx, kind: .transactions)
-        }
+        let apps = applicationSnapshots
+        return apps.isEmpty ? legacyHistory(kind: .transactions) : TransitApplicationHistory.decode(apps, kind: .transactions)
     }
 
     var transitHistory: [TransitTransaction] {
-        if !applicationSnapshots.isEmpty { return TransitApplicationHistory.decode(applicationSnapshots, kind: .transit) }
-        return rawTransitHistory.enumerated().compactMap { idx, hex in
-            TransactionDecoderRegistry.decode(raw: hex, family: cardFamily, technology: technology, context: rawTransitHistory, at: idx, kind: .transit, relatedContext: rawTransactions)
+        let apps = applicationSnapshots
+        return apps.isEmpty ? legacyHistory(kind: .transit) : TransitApplicationHistory.decode(apps, kind: .transit)
+    }
+
+    fileprivate func legacyHistory(kind: RawHistoryKind, countsOnly: Bool = false) -> [TransitTransaction] {
+        let isTransit = kind == .transit
+        let records = isTransit ? rawTransitHistory : rawTransactions
+        let related = isTransit ? rawTransactions : []
+        var decoded: [TransitTransaction] = []
+        for (index, hex) in records.enumerated() {
+            if countsOnly && Task.isCancelled { return [] }
+            if let row = TransactionDecoderRegistry.decode(raw: hex, family: cardFamily, technology: technology,
+                context: records, at: index, kind: kind, relatedContext: related) {
+                decoded.append(row)
+            }
         }
+        return decoded
+    }
+
+    var immediateWalletHistoryCounts: WalletCardHistoryCounts {
+        WalletCardHistoryCounts(transactions: transactions.count, transit: transitHistory.count)
     }
 
     var unifiedRecentTransactions: [TransitTransaction] {
@@ -644,5 +660,192 @@ private extension String {
     func trimmingLeadingZeros(defaultValue: String) -> String {
         let trimmed = drop { $0 == "0" }
         return trimmed.isEmpty ? defaultValue : String(trimmed)
+    }
+}
+
+struct WalletCardHistoryCounts: Equatable, Sendable {
+    let transactions: Int
+    let transit: Int
+}
+
+/// Some legacy decoders validate dates with Calendar.current and the registry
+/// has localized family matching. Invalidate on system changes, not display settings.
+struct WalletCardHistoryEnvironment: Equatable, Sendable {
+    var calendar = Calendar.current
+    var locale = Locale.current
+    var timeZone = TimeZone.current
+}
+
+/// A value snapshot. Compare only fields consumed by the history kernel, not
+/// card artwork, UI fields, order, or storage metadata. No payload hashing.
+struct WalletCardHistoryInput: Equatable, Sendable {
+    let card: SavedCardRecord
+    let environment: WalletCardHistoryEnvironment
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        let a = lhs.card, b = rhs.card
+        guard a.id == b.id, lhs.environment == rhs.environment else { return false }
+        switch (a.applications, b.applications) {
+        case let (aApps?, bApps?) where !aApps.isEmpty && !bApps.isEmpty:
+            return aApps.count == bApps.count && zip(aApps, bApps).allSatisfy { a, b in
+                a.technology == b.technology && a.cardFamily == b.cardFamily && a.selectedAID == b.selectedAID
+                    && a.systemCode == b.systemCode && a.records == b.records
+            }
+        case (nil, nil):
+            // Legacy migration branches on family/technology/AID/system code;
+            // the migrated app's other metadata is not read by the kernel.
+            guard a.selectedAID == b.selectedAID, a.systemCode == b.systemCode else { return false }
+        case let (aApps?, bApps?) where aApps.isEmpty && bApps.isEmpty:
+            break
+        default:
+            return false // nil can migrate; explicit [] always uses raw arrays.
+        }
+        return a.cardFamily == b.cardFamily && a.technology == b.technology
+            && a.rawTransactions == b.rawTransactions && a.rawTransitHistory == b.rawTransitHistory
+    }
+
+    var isEmpty: Bool {
+        if let apps = card.applications, !apps.isEmpty {
+            return apps.allSatisfy { $0.records.isEmpty }
+        }
+        return card.rawTransactions.isEmpty && card.rawTransitHistory.isEmpty
+    }
+
+    func decode() -> WalletCardHistoryCounts? {
+        guard !Task.isCancelled else { return nil }
+        let apps = card.applicationSnapshots
+        let counts = apps.isEmpty
+            ? (card.legacyHistory(kind: .transactions, countsOnly: true).count,
+               card.legacyHistory(kind: .transit, countsOnly: true).count)
+            : TransitApplicationHistory.counts(apps)
+        return Task.isCancelled ? nil : WalletCardHistoryCounts(transactions: counts.0, transit: counts.1)
+    }
+}
+
+/// Main-actor state for one live card face. A ready count is never read for a
+/// different input, even before SwiftUI delivers the onChange notification.
+@MainActor
+final class WalletCardHistoryRequest: ObservableObject {
+    @Published fileprivate(set) var counts: WalletCardHistoryCounts?
+    fileprivate var input: WalletCardHistoryInput?
+    fileprivate var priority = false
+
+    func counts(for input: WalletCardHistoryInput) -> WalletCardHistoryCounts? {
+        self.input == input ? counts : nil
+    }
+}
+
+/// One utility decoder across all card faces. Each mounted row contributes at
+/// most one current request/result. No past-input cache or queued detached
+/// tasks; a replacement coalesces in place and removal releases its snapshot.
+@MainActor
+final class WalletCardHistoryQueue: ObservableObject {
+    static let shared: WalletCardHistoryQueue = {
+        let queue = WalletCardHistoryQueue(decoder: { $0.decode() })
+        let center = NotificationCenter.default
+        queue.environmentObserver = center.publisher(for: NSLocale.currentLocaleDidChangeNotification)
+            .merge(with: center.publisher(for: .NSSystemTimeZoneDidChange))
+            .receive(on: RunLoop.main)
+            .sink { [weak queue] _ in queue?.refreshEnvironment() }
+        return queue
+    }()
+
+    @Published private(set) var environment: WalletCardHistoryEnvironment
+    private var environmentObserver: AnyCancellable?
+    private let readEnvironment: @Sendable () -> WalletCardHistoryEnvironment
+    private let decoder: @Sendable (WalletCardHistoryInput) -> WalletCardHistoryCounts?
+    private struct MountedRow { weak var request: WalletCardHistoryRequest? }
+    private var rows: [MountedRow] = []
+    private var activeInput: WalletCardHistoryInput?
+    private var worker: Task<WalletCardHistoryCounts?, Never>?
+
+    init(readEnvironment: @escaping @Sendable () -> WalletCardHistoryEnvironment = { WalletCardHistoryEnvironment() },
+         decoder: @escaping @Sendable (WalletCardHistoryInput) -> WalletCardHistoryCounts?) {
+        self.readEnvironment = readEnvironment
+        environment = readEnvironment()
+        self.decoder = decoder
+    }
+
+    func refreshEnvironment() {
+        invalidateChangedEnvironment()
+        schedule()
+    }
+
+    private func invalidateChangedEnvironment() {
+        let current = readEnvironment()
+        guard environment != current else { return }
+        environment = current
+        worker?.cancel()
+        for row in rows.compactMap(\.request) {
+            guard let input = row.input else { continue }
+            row.input = WalletCardHistoryInput(card: input.card, environment: current)
+            if !input.isEmpty && row.counts != nil { row.counts = nil }
+        }
+    }
+
+    func attach(_ row: WalletCardHistoryRequest, input: WalletCardHistoryInput, priority: Bool) {
+        if row.input == nil { rows.append(MountedRow(request: row)) }
+        update(row, input: input, priority: priority)
+    }
+
+    func change(_ row: WalletCardHistoryRequest, input: WalletCardHistoryInput, priority: Bool) {
+        guard row.input != nil else { return }
+        update(row, input: input, priority: priority)
+    }
+
+    func detach(_ row: WalletCardHistoryRequest) {
+        rows.removeAll { $0.request == nil || $0.request === row }
+        row.input = nil
+        if row.counts != nil { row.counts = nil }
+        schedule()
+    }
+
+    private func update(_ row: WalletCardHistoryRequest, input: WalletCardHistoryInput, priority: Bool) {
+        let input = WalletCardHistoryInput(card: input.card, environment: environment)
+        row.priority = priority
+        if row.input != input {
+            row.input = input
+            let counts = input.isEmpty ? WalletCardHistoryCounts(transactions: 0, transit: 0)
+                : rows.lazy.compactMap(\.request).first { $0 !== row && $0.input == input && $0.counts != nil }?.counts
+            // A different input was hidden before onChange. A ready duplicate
+            // must notify even if its exact figures equal the previous input's.
+            if row.counts != nil || counts != nil { row.counts = counts }
+        }
+        schedule()
+    }
+
+    private func schedule() {
+        rows.removeAll { $0.request == nil }
+        let live = rows.lazy.compactMap(\.request)
+        if let activeInput {
+            if !live.contains(where: { $0.input == activeInput && $0.counts == nil }) {
+                worker?.cancel()
+            }
+            // Do not free the slot until the actual CPU work has stopped.
+            return
+        }
+        let next = live.first { $0.priority && $0.counts == nil } ?? live.first { $0.counts == nil }
+        guard let next else { return }
+        invalidateChangedEnvironment()
+        guard let input = next.input else { return }
+        activeInput = input
+        let worker = Task.detached(priority: .utility) { [decoder, readEnvironment] in
+            guard readEnvironment() == input.environment else { return nil as WalletCardHistoryCounts? }
+            let counts = decoder(input)
+            return readEnvironment() == input.environment ? counts : nil
+        }
+        self.worker = worker
+        Task {
+            let counts = await worker.value
+            invalidateChangedEnvironment()
+            if !worker.isCancelled, let counts {
+                for row in rows.compactMap(\.request) where row.input == input && row.counts == nil {
+                    row.counts = counts
+                }
+            }
+            self.worker = nil
+            activeInput = nil
+            schedule()
+        }
     }
 }

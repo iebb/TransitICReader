@@ -199,6 +199,12 @@ final class Wallet {
 '''+upsert+'''\n}\nextension TransitCardSnapshot {\n'''+storage_id+'''\n}\n'''
         main = r'''
 func check(_ condition: @autoclosure () -> Bool, _ message: String) { precondition(condition(), message) }
+func checkCounts(_ apps: [TransitApplication], _ label: String) {
+    // Cards chips use the count-only pass; it must equal the rows the lists show.
+    let counts = TransitApplicationHistory.counts(apps)
+    check(counts.transactions == TransitApplicationHistory.decode(apps, kind: .transactions).count
+          && counts.transit == TransitApplicationHistory.decode(apps, kind: .transit).count, "Count-only history differs: " + label)
+}
 func record(_ data: Data, sfi: Int = 0x18, index: Int = 1, kind: TransitApplicationRecord.Kind = .transaction) -> TransitApplicationRecord {
     TransitApplicationRecord(kind: kind, sfi: sfi, index: index, hex: data.hexString)
 }
@@ -287,6 +293,10 @@ func testDualCurrency(octopus: TransitCardSnapshot, plain: TransitCardSnapshot) 
         check(TransitApplicationHistory.decode([local.applications![0], wrong], kind: .transit).count == 2, "Different fares joined")
         var sameFile = local.applications![0]; sameFile.records.append(record(duplicate, index: 2))
         check(TransitApplicationHistory.decode([sameFile], kind: .transactions).count == 2, "Repeated real purchases lost")
+        checkCounts(dual.applicationSnapshots, "matched CU/TU")
+        checkCounts([local.applications![0], ambiguous], "ambiguous travel")
+        checkCounts([local.applications![0], wrong], "unmatched fare fallback")
+        checkCounts([sameFile], "repeated purchases")
         check(CityUnionStationDatabase.lookup(terminalID: "200011011101", date: Date(timeIntervalSince1970: 1_000_000_000)) == nil, "Pre-2017 bus mapped to metro")
         var aux = Data(repeating: 0, count: 16); aux[0] = 1
         aux.replaceSubrange(1..<6, with: purchase.subdata(in: 17..<22))
@@ -305,6 +315,7 @@ func testDualCurrency(octopus: TransitCardSnapshot, plain: TransitCardSnapshot) 
         check(mixed.balanceText == "HKD 50", "HKD and CNY added")
         check(Set(mixed.transactions.compactMap(\.currencyCode)) == ["HKD", "CNY"], "Currency lost in dual history")
         check(mixed.storageIdentifier == octopus.storageIdentifier, "Dual scan created different Octopus wallet identity")
+        checkCounts(mixed.applicationSnapshots, "Octopus and T-Union")
         let wallet = Wallet()
         wallet.upsert(snapshot: local)
         wallet.cards[0].customTitle = "My Shanghai card"

@@ -224,6 +224,12 @@ func masked(_ value: String?) -> String { value.map { String(repeating: "•", c
         check(single.balanceText?.contains("2.00") == true, "Single-application balance: \(single.balanceText ?? "nil")")
         check(single.rawTransactions.count == 5 && single.rawTransitHistory.count == 4, "Single-application history")
         check(single.scannedAt == Date(timeIntervalSince1970: 1_790_000_000), "Backup update time was not used as the reading time")
+        for card in plan.snapshots {
+            // Cards chips use the count-only pass; it must equal the rows the lists show.
+            let apps = card.applicationSnapshots, counts = TransitApplicationHistory.counts(apps)
+            check(counts.transactions == TransitApplicationHistory.decode(apps, kind: .transactions).count
+                  && counts.transit == TransitApplicationHistory.decode(apps, kind: .transit).count, "Count-only history differs from rows")
+        }
 
         // Invalid database integers cannot overflow the four-byte purse or debt response.
         for balance in [Int.min, Int.max, -0x1_0000_0000, 0x1_0000_0000] {
