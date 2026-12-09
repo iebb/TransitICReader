@@ -70,6 +70,18 @@ class Download(Response):
 
 
 CERTIFICATE = "ab" * 32
+MAPPING = (b"# compiler: R8\n# compiler_version: 8.10.24\n"
+           b"ad.neko.cardbal.android.data.CardWalletRepository -> a.b:\n"
+           b"    1:5:void load():20:24 -> a\n")
+MAPPING_UPLOADED = Response({"deobfuscationFile": {"symbolType": "proguard"}})
+
+
+def files(folder):
+    """A synthetic AAB and R8 mapping in folder."""
+    bundle, mapping = Path(folder) / "app.aab", Path(folder) / "mapping.txt"
+    bundle.write_bytes(b"synthetic AAB payload")
+    mapping.write_bytes(MAPPING)
+    return bundle, mapping
 
 
 def generated(*groups):
@@ -167,36 +179,72 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(session.calls[-1]["method"], "DELETE")
 
     def test_upload_is_internal_only_checks_bundle_code_and_safe_commit(self):
-        session = Session(Response({"id": "edit-1"}), Response({"versionCode": 1234}), Response(), Response())
+        session = Session(Response({"id": "edit-1"}), Response({"versionCode": 1234}), MAPPING_UPLOADED, Response(), Response())
         with tempfile.TemporaryDirectory() as folder:
-            bundle = Path(folder) / "app.aab"
-            bundle.write_bytes(b"synthetic AAB payload")
-            result = play.PlayRelease(session).upload(bundle, "1.2.3", 1234)
+            bundle, mapping = files(folder)
+            result = play.PlayRelease(session).upload(bundle, mapping, "1.2.3", 1234)
         self.assertEqual(result["bundle_sha256"], hashlib.sha256(b"synthetic AAB payload").hexdigest())
+        self.assertEqual(result["mapping_sha256"], hashlib.sha256(MAPPING).hexdigest())
         self.assertTrue(result["committed"])
         upload = session.calls[1]
         self.assertTrue(upload["url"].startswith(play.UPLOAD_API))
         self.assertEqual(upload["data"], b"synthetic AAB payload")
         self.assertEqual(upload["params"], {"uploadType": "media"})
-        self.assertEqual(session.calls[2]["json"], {"track": "internal", "releases": [release()]})
+        self.assertEqual(session.calls[3]["json"], {"track": "internal", "releases": [release()]})
         self.assertEqual(session.calls[-1]["params"], {"changesInReviewBehavior": "ERROR_IF_IN_REVIEW"})
         self.assertNotIn("json", session.calls[-1])
         self.assertFalse(any("production" in c["url"] for c in session.calls))
 
+    def test_upload_sends_the_mapping_for_the_uploaded_code_before_the_track_and_commit(self):
+        session = Session(Response({"id": "edit-1"}), Response({"versionCode": 1234}), MAPPING_UPLOADED, Response(), Response())
+        with tempfile.TemporaryDirectory() as folder:
+            play.PlayRelease(session).upload(*files(folder), "1.2.3", 1234)
+        mapping = session.calls[2]
+        self.assertEqual(mapping["method"], "POST")
+        self.assertEqual(mapping["url"], f"{play.UPLOAD_API}/{play.PACKAGE}/edits/edit-1/apks/1234/deobfuscationFiles/proguard")
+        self.assertEqual(mapping["params"], {"uploadType": "media"})
+        self.assertEqual(mapping["headers"], {"Content-Type": "application/octet-stream"})
+        self.assertEqual(mapping["data"], MAPPING)
+        self.assertEqual([c["method"] for c in session.calls], ["POST", "POST", "POST", "PUT", "POST"])
+        self.assertTrue(session.calls[-1]["url"].endswith(":commit"))
+
+    def test_unconfirmed_or_failed_mapping_upload_never_updates_track(self):
+        for response in [Response({}), Response({"deobfuscationFile": {"symbolType": "nativeCode"}}),
+                         Response({"error": {"status": "INVALID_ARGUMENT"}}, 400)]:
+            session = Session(Response({"id": "edit-1"}), Response({"versionCode": 1234}), response, Response())
+            with tempfile.TemporaryDirectory() as folder, self.subTest(response=response.value), \
+                    self.assertRaises(play.ReleaseError):
+                play.PlayRelease(session).upload(*files(folder), "1.2.3", 1234)
+            self.assertEqual([c["method"] for c in session.calls], ["POST", "POST", "POST", "DELETE"])
+
     def test_upload_wrong_version_never_updates_track(self):
         session = Session(Response({"id": "edit-1"}), Response({"versionCode": 5}), Response())
         with tempfile.TemporaryDirectory() as folder:
-            bundle = Path(folder) / "app.aab"
-            bundle.write_bytes(b"payload")
             with self.assertRaisesRegex(play.ReleaseError, "does not match"):
-                play.PlayRelease(session).upload(bundle, "1.2.3", 1234)
+                play.PlayRelease(session).upload(*files(folder), "1.2.3", 1234)
         self.assertEqual([c["method"] for c in session.calls], ["POST", "POST", "DELETE"])
 
     def test_upload_missing_bundle_creates_no_edit(self):
         session = Session()
-        with self.assertRaises(play.ReleaseError):
-            play.PlayRelease(session).upload(Path("/nonexistent/app.aab"), "1.2.3", 1234)
+        with tempfile.TemporaryDirectory() as folder:
+            _, mapping = files(folder)
+            with self.assertRaises(play.ReleaseError):
+                play.PlayRelease(session).upload(Path("/nonexistent/app.aab"), mapping, "1.2.3", 1234)
         self.assertEqual(session.calls, [])
+
+    def test_upload_missing_empty_or_foreign_mapping_creates_no_edit(self):
+        for content, message in [(None, "missing or empty"), (b"", "missing or empty"),
+                                 (b"not a mapping\n", "does not look like")]:
+            session = Session()
+            with tempfile.TemporaryDirectory() as folder, self.subTest(content=content):
+                bundle, mapping = files(folder)
+                if content is None:
+                    mapping.unlink()
+                else:
+                    mapping.write_bytes(content)
+                with self.assertRaisesRegex(play.ReleaseError, message):
+                    play.PlayRelease(session).upload(bundle, mapping, "1.2.3", 1234)
+            self.assertEqual(session.calls, [])
 
     def test_promotion_reuses_existing_code_and_notes_without_upload(self):
         selected = release(releaseNotes=[{"language": "en-US", "text": "Reviewed notes"}], inAppUpdatePriority=2)
@@ -292,7 +340,8 @@ class ApiTests(unittest.TestCase):
 
     def test_cli_invalid_inputs_do_not_load_credentials(self):
         with mock.patch.object(play, "authorized_session") as auth, contextlib.redirect_stderr(io.StringIO()):
-            result = play.main(["upload-internal", "--bundle", "ignored", "--version", "1.2.3", "--version-code", "0"])
+            result = play.main(["upload-internal", "--bundle", "ignored", "--mapping", "ignored",
+                                "--version", "1.2.3", "--version-code", "0"])
         self.assertEqual(result, 1)
         auth.assert_not_called()
 

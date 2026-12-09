@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Upload to Play internal or promote its existing latest AAB, without rebuilding,
-and download Play's own signed universal APK of an internal build.
+"""Upload to Play internal (the AAB and its R8 mapping) or promote its existing latest
+AAB, without rebuilding, and download Play's own signed universal APK of an internal build.
 
 Uses the official Android Publisher v3 edits API. Credentials and response bodies
 are never logged. Tests inject a session and do not load credentials or use NFC.
@@ -27,6 +27,8 @@ UPLOAD_API = "https://androidpublisher.googleapis.com/upload/androidpublisher/v3
 SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 MAX_VERSION_CODE = 2_100_000_000
 MAX_APK_BYTES = 512 * 1024 * 1024
+# Play accepts deobfuscation files of up to 300 MB.
+MAX_MAPPING_BYTES = 300 * 1024 * 1024
 # Play allows up to 500 Unicode characters of release notes per language.
 MAX_RELEASE_NOTES = 500
 # Canonical BCP 47 language[-Script][-REGION] tags, as Play uses (en-US, es-419).
@@ -168,6 +170,28 @@ def universal_apk(listing: dict[str, Any]) -> tuple[str, str]:
     return download, certificate_sha256(universal[0].get("certificateSha256Hash"))
 
 
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def r8_mapping_sha256(path: Path) -> str:
+    """The SHA-256 of an R8 mapping.txt, after checking it is one (Play cannot tell a wrong file)."""
+    if not path.is_file() or path.stat().st_size == 0:
+        raise ReleaseError("the R8 mapping file is missing or empty; build the release with minification on")
+    if path.stat().st_size > MAX_MAPPING_BYTES:
+        raise ReleaseError("the R8 mapping file exceeds Play's 300 MB limit")
+    with path.open("rb") as stream:
+        head = stream.read(64 * 1024).decode("utf-8", errors="replace")
+    # R8 writes "# compiler: R8" first, then "original.Class -> obfuscated.Name:" lines.
+    if not re.search(r"^\S+ -> \S+:$", head, re.MULTILINE):
+        raise ReleaseError("the R8 mapping file does not look like an R8/ProGuard mapping")
+    return file_sha256(path)
+
+
 class PlayRelease:
     def __init__(self, session: Any):
         self.session = session
@@ -242,14 +266,13 @@ class PlayRelease:
         finally:
             self.discard(edit)
 
-    def upload(self, bundle: Path, version: str, code: int) -> dict[str, Any]:
+    def upload(self, bundle: Path, mapping: Path, version: str, code: int) -> dict[str, Any]:
+        """Upload the AAB and, in the same edit, its R8 mapping, so Play shows readable crash and ANR stacks."""
         name, code = version_name(version), version_code(code)
         if not bundle.is_file() or bundle.stat().st_size == 0:
             raise ReleaseError("the Android App Bundle is missing or empty")
-        digest = hashlib.sha256()
-        with bundle.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
+        bundle_digest = file_sha256(bundle)
+        mapping_digest = r8_mapping_sha256(mapping)
         edit = self.create_edit()
         committed = False
         try:
@@ -259,12 +282,19 @@ class PlayRelease:
                                       headers={"Content-Type": "application/octet-stream"}, data=stream)
             if version_code(result.get("versionCode")) != code:
                 raise ReleaseError("uploaded bundle version code does not match the requested build number")
+            with mapping.open("rb") as stream:
+                result = self.request("POST", f"{UPLOAD_API}/{PACKAGE}/edits/{edit}/apks/{code}/deobfuscationFiles/proguard",
+                                      operation="upload R8 mapping", params={"uploadType": "media"},
+                                      headers={"Content-Type": "application/octet-stream"}, data=stream)
+            uploaded = result.get("deobfuscationFile")
+            if not isinstance(uploaded, dict) or uploaded.get("symbolType") != "proguard":
+                raise ReleaseError("Play did not confirm the R8 mapping upload")
             release = {"name": name, "versionCodes": [str(code)], "status": "completed"}
             self.update_track(edit, "internal", release)
             self.commit(edit)
             committed = True
             return {**self.metadata("upload-internal", release, "internal", True),
-                    "bundle_sha256": digest.hexdigest()}
+                    "bundle_sha256": bundle_digest, "mapping_sha256": mapping_digest}
         finally:
             if not committed:
                 self.discard(edit)
@@ -387,8 +417,9 @@ def authorized_session(credentials_file: str | None) -> Any:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    upload = sub.add_parser("upload-internal", help="upload a signed AAB to internal testing only")
+    upload = sub.add_parser("upload-internal", help="upload a signed AAB and its R8 mapping to internal testing only")
     upload.add_argument("--bundle", required=True, type=Path)
+    upload.add_argument("--mapping", required=True, type=Path, help="the bundle's R8 mapping.txt, for readable crash reports")
     upload.add_argument("--version", required=True)
     upload.add_argument("--version-code", required=True)
     sub.add_parser("inspect-latest-internal", help="inspect the highest completed internal version; no commit")
@@ -424,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             client = PlayRelease(session)
             if args.command == "upload-internal":
-                result = client.upload(args.bundle, args.version, args.version_code)
+                result = client.upload(args.bundle, args.mapping, args.version, args.version_code)
             elif args.command == "inspect-latest-internal":
                 result = client.inspect()
             elif args.command == "download-universal":
@@ -444,7 +475,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     except OSError:
-        print("Error: could not read the bundle or write release metadata", file=sys.stderr)
+        print("Error: could not read the bundle or mapping, or write release metadata", file=sys.stderr)
         return 1
 
 

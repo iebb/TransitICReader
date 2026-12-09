@@ -1,5 +1,10 @@
+import java.io.ByteArrayOutputStream
 import java.util.Properties
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.net.URI
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
 
 plugins {
     id("com.android.application")
@@ -47,6 +52,15 @@ val buildArm64Split = providers.gradleProperty("cardbal.abiSplit")
 val gitSigned = providers.gradleProperty("cardbal.gitSigned")
     .map { it.equals("true", ignoreCase = true) }
     .getOrElse(false)
+
+// Runs the instrumented tests against the R8 build (minifiedCheck) instead of debug. Only then does
+// minifiedCheck also keep what the tests call in the app (traced below, still renamed) and get the
+// test activity manifest; without it, minifiedCheck is exactly the release build.
+val minifiedAndroidTest = providers.gradleProperty("cardbal.minifiedAndroidTest")
+    .map { it.equals("true", ignoreCase = true) }
+    .getOrElse(false)
+
+val androidTestKeepRules = layout.buildDirectory.file("generated/androidTestKeep/keep.pro")
 
 val appVersionName = providers.gradleProperty("transitic.versionName").orElse("2.8.0").get()
 require(appVersionName.isNotBlank() && appVersionName == appVersionName.trim() &&
@@ -107,9 +121,23 @@ android {
             if (releaseSigningConfig.storeFile != null) {
                 signingConfig = releaseSigningConfig
             }
-            isMinifyEnabled = false
+            // R8: shrink, optimize and obfuscate the code; drop unused resources (the station
+            // data are assets, which are never shrunk). Upload mapping.txt with each build.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        // The release build signed with the debug key, to install and test the R8 output
+        // without the upload key. Never uploaded or published.
+        create("minifiedCheck") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+            if (minifiedAndroidTest) proguardFile(androidTestKeepRules.get().asFile)
         }
     }
+
+    if (minifiedAndroidTest) testBuildType = "minifiedCheck"
 
     buildFeatures {
         buildConfig = true
@@ -120,6 +148,7 @@ android {
     sourceSets.getByName("test").resources.srcDir("../../tests/runtime/fixtures")
     sourceSets.getByName("test").resources.srcDir("../../data/development")
     sourceSets.getByName("test").resources.srcDir("../../data/stations")
+    sourceSets.getByName("androidTest").resources.srcDir("../../tests/runtime/fixtures")
 
     lint {
         disable += "NullSafeMutableLiveData"
@@ -163,6 +192,7 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    if (minifiedAndroidTest) add("minifiedCheckImplementation", "androidx.compose.ui:ui-test-manifest")
 }
 
 val prepareStationAssets by tasks.registering(Exec::class) {
@@ -197,6 +227,98 @@ val prepareStationAssets by tasks.registering(Exec::class) {
             .map { it.relativeTo(directory).invariantSeparatorsPath }.toSet()
         check(actual == required) {
             "Android station assets must contain only consumed files; unexpected: ${actual - required}"
+        }
+    }
+}
+
+// The instrumented tests call app and library code directly, which R8 removes or inlines in the
+// shrunk app when nothing else uses it. R8's TraceReferences lists exactly what the test APK reaches
+// in the app's classes (the debug build of the same sources) as keep rules that still allow
+// renaming. Run it first, then the tests with -Pcardbal.minifiedAndroidTest=true.
+abstract class TraceAndroidTestReferences : DefaultTask() {
+    @get:Classpath abstract val appJars: ListProperty<RegularFile>
+    @get:Classpath abstract val appDirectories: ListProperty<Directory>
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val testApk: RegularFileProperty
+    @get:Classpath abstract val androidLibraries: ConfigurableFileCollection
+    @get:Classpath abstract val r8: ConfigurableFileCollection
+    @get:OutputFile abstract val keepRules: RegularFileProperty
+    @get:Internal abstract val workDirectory: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+
+    @TaskAction
+    fun trace() {
+        // TraceReferences reads library and target classes from class files, not dex.
+        val work = workDirectory.get().asFile.apply { deleteRecursively(); mkdirs() }
+        val directoryJar = File(work, "app-classes.jar")
+        ZipOutputStream(directoryJar.outputStream().buffered()).use { zip ->
+            val written = HashSet<String>()
+            appDirectories.get().map { it.asFile }.forEach { root ->
+                root.walkTopDown().filter { it.isFile && it.name.endsWith(".class") }.forEach { file ->
+                    val name = file.relativeTo(root).invariantSeparatorsPath
+                    if (written.add(name)) {
+                        zip.putNextEntry(ZipEntry(name))
+                        file.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                }
+            }
+        }
+        val targets = appJars.get().map { it.asFile } + directoryJar
+        val log = ByteArrayOutputStream()
+        val result = exec.javaexec {
+            classpath(r8)
+            mainClass.set("com.android.tools.r8.tracereferences.TraceReferences")
+            args("--keep-rules", "--allowobfuscation")
+            androidLibraries.files.filter { it.isFile }.forEach { args("--lib", it.path) }
+            targets.forEach { args("--target", it.path) }
+            args("--source", testApk.get().asFile.path, "--output", keepRules.get().asFile.path)
+            standardOutput = log
+            errorOutput = log
+            isIgnoreExitValue = true
+        }
+        // The test libraries reference a few things neither the app nor android.jar has (hidden
+        // Instrumentation APIs, java.beans for Hamcrest's bean matchers); they are not called here.
+        // Missing app classes would mean the app was not read, so the rules would be wrong.
+        val output = log.toString()
+        val missingApp = output.lines().filter { "Missing " in it && "ad.neko.cardbal." in it.substringBefore(" (referenced") }
+        check(missingApp.isEmpty() && keepRules.get().asFile.length() > 0) {
+            "TraceReferences failed (exit ${result.exitValue}):\n" + output.lines().take(40).joinToString("\n")
+        }
+        if (result.exitValue != 0) logger.info(output)
+        val rules = keepRules.get().asFile.readText()
+            // Kotlin names internal members after the module, which includes the build type
+            // (decode$app_debug); the tests run against minifiedCheck (decode$app_minifiedCheck).
+            .replace("\$app_debug", "\$app_minifiedCheck")
+            // Library members the test libraries call keep their names: the test APK's own R8 pass
+            // cannot always follow their renaming (synthesized Kotlin DefaultImpls methods).
+            // CardBal's classes are still renamed, as in release.
+            .replace(Regex("""(?m)^-keep,allowobfuscation (class|interface|enum|@interface) (?!ad\.neko\.cardbal\.)"""), "-keep $1 ")
+        keepRules.get().asFile.writeText(rules)
+    }
+}
+
+val traceAndroidTestReferences by tasks.registering(TraceAndroidTestReferences::class) {
+    testApk.set(layout.buildDirectory.file("outputs/apk/androidTest/debug/app-debug-androidTest.apk"))
+    dependsOn("assembleDebugAndroidTest")
+    // android.jar, plus the optional android.test.* libraries that the AndroidX test runner calls.
+    val androidJar = androidComponents.sdkComponents.bootClasspath.map { it.first().asFile }
+    androidLibraries.from(androidJar, androidJar.map { jar ->
+        jar.resolveSibling("optional").listFiles { file -> file.name.endsWith(".jar") }.orEmpty().toList()
+    })
+    r8.from(com.android.tools.r8.Version::class.java.protectionDomain.codeSource.location)
+    keepRules.set(androidTestKeepRules)
+    workDirectory.set(layout.buildDirectory.dir("tmp/traceAndroidTestReferences"))
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    variant.artifacts.forScope(com.android.build.api.variant.ScopedArtifacts.Scope.ALL)
+        .use(traceAndroidTestReferences)
+        .toGet(com.android.build.api.artifact.ScopedArtifact.CLASSES,
+            TraceAndroidTestReferences::appJars, TraceAndroidTestReferences::appDirectories)
+}
+if (minifiedAndroidTest) {
+    tasks.matching { it.name == "minifyMinifiedCheckWithR8" }.configureEach {
+        doFirst {
+            check(androidTestKeepRules.get().asFile.let { it.isFile && it.length() > 0 }) { "Run :app:traceAndroidTestReferences before -Pcardbal.minifiedAndroidTest=true" }
         }
     }
 }

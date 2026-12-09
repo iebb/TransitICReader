@@ -386,6 +386,16 @@ jobs:
           esac
           mkdir -p build/android/release
           cp "$built" "$apk"
+      # The R8 mapping turns this APK's crash stacks back into CardBal's code. It stays a
+      # private workflow artifact, never a release asset.
+      - name: Keep the git-signed APK's R8 mapping
+        if: needs.android-plan.outputs.git_signed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-git-signed-mapping-${{ needs.android-plan.outputs.version }}-${{ env.VERSION_CODE }}
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          retention-days: 90
       - name: Remove upload keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/cardbal-upload.jks"

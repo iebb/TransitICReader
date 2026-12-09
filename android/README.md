@@ -34,6 +34,24 @@ The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
 For an optional arm64-only APK, add `-Pcardbal.abiSplit=true`. Python defaults to
 `python3`; select another executable with `-Ptransitic.python=/path/to/python`.
 
+Release builds are shrunk, optimized and obfuscated by R8, with unused resources
+removed; the rules are in `app/proguard-rules.pro`, and each build writes
+`app/build/outputs/mapping/release/mapping.txt` for reading its crash stacks.
+Keep that file for every build that ships. To install and try the R8 build without
+the upload key, build `minifiedCheck`, the release build signed with the debug key:
+
+```sh
+./gradlew :app:assembleMinifiedCheck
+```
+
+To run the instrumented tests against it, first trace what the tests call in the
+app, then build and run them on the R8 build:
+
+```sh
+./gradlew :app:traceAndroidTestReferences
+./gradlew -Pcardbal.minifiedAndroidTest=true :app:connectedMinifiedCheckAndroidTest
+```
+
 ## Shared station sources
 
 `prepareStationAssets`, a dependency of `preBuild`, invokes the repository's
@@ -148,13 +166,16 @@ python3 -m unittest discover -s tools/tests -v
 
 It reads the secret environment variable or `--service-account-file` pointing
 outside the checkout. JSON output includes only the package, track, marketing
-version, numeric version code and operation result. Upload also records the
-bundle's SHA-256. Promotion rechecks the workflow's expected version and code
-inside its own edit, and reuses the existing bundle, release notes and update
-priority. It does not change the internal track.
+version, numeric version code and operation result. Upload also sends the
+bundle's R8 `mapping.txt` in the same edit, so Play Console shows readable crash
+and ANR stacks, and records both files' SHA-256. Promotion rechecks the
+workflow's expected version and code inside its own edit, and reuses the
+existing bundle, release notes and update priority. It does not change the
+internal track.
 
 The helper uses the official
 [bundle upload](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.bundles/upload),
+[deobfuscation file upload](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.deobfuscationfiles/upload),
 [track update](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.tracks/update)
 and [edit commit](https://developers.google.com/android-publisher/api-ref/rest/v3/edits/commit)
 APIs. It commits with `changesInReviewBehavior=ERROR_IF_IN_REVIEW`, so another
