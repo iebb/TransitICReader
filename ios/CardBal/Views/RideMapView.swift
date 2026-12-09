@@ -160,12 +160,15 @@ struct RideMapView: View {
         )
     }
 
+    // The bottom panel is a plain inset on every iOS version: as an iOS 26
+    // safeAreaBar its scroll edge effect blurred the map above the panel
+    // whenever the Records list scrolled. Its material is its only background.
     @ViewBuilder
     private var compactMap: some View {
         if #available(iOS 26.0, *) {
             rideMap
                 .safeAreaBar(edge: .top, spacing: 0) { cardPickerBar }
-                .safeAreaBar(edge: .bottom, spacing: 0) {
+                .safeAreaInset(edge: .bottom, spacing: 0) {
                     bottomPanelView.background(.ultraThinMaterial)
                 }
         } else {

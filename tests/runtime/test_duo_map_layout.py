@@ -289,9 +289,19 @@ class DuoMapLayoutTests(unittest.TestCase):
             "private var companionPanel:", 1
         )[0]
         self.assertIn("if #available(iOS 26.0, *)", compact)
-        for modifier in ("safeAreaBar", "safeAreaInset"):
-            for edge in ("top", "bottom"):
-                self.assertIn(f".{modifier}(edge: .{edge}, spacing: 0)", compact)
+        self.assertIn(".safeAreaBar(edge: .top, spacing: 0) { cardPickerBar }", compact)
+        self.assertIn(".safeAreaInset(edge: .top, spacing: 0) { cardPickerBar }", compact)
+        # The bottom panel is an inset on every iOS version: an iOS 26 bar's
+        # scroll edge effect blurs the map above the panel.
+        self.assertNotIn(".safeAreaBar(edge: .bottom", self.ride)
+        panel = (
+            ".safeAreaInset(edge: .bottom, spacing: 0) {\n"
+            "                    bottomPanelView.background(.ultraThinMaterial)\n"
+            "                }"
+        )
+        self.assertEqual(compact.count(panel), 2)
+        for absent in ("LinearGradient", ".shadow(", "Divider()", "scrollEdgeEffect", "onScrollGeometryChange"):
+            self.assertNotIn(absent, compact)
         self.assertNotIn("ZStack", compact)
         self.assertNotIn("ignoresSafeArea", compact)
         companion = self.ride.split("private var companionPanel:", 1)[1].split(
