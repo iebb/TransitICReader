@@ -395,7 +395,7 @@ private struct CityAtlasView: View {
         Group {
             if canShowPassport {
                 if dynamicTypeSize.isAccessibilitySize {
-                    stackedPassportHeader
+                    accessibilityPassportHeader
                 } else {
                     ViewThatFits(in: .horizontal) {
                         headerRow(includesPassport: true)
@@ -419,6 +419,26 @@ private struct CityAtlasView: View {
     private var stackedPassportHeader: some View {
         VStack(alignment: .leading, spacing: 2) {
             headerRow(includesPassport: false)
+            passportEntry(fullWidth: true)
+        }
+    }
+
+    /// Accessibility sizes: the title wraps beside a fixed 96 pt Filters/Reset
+    /// pair, which is never compressed; Rail Passport takes its own row below.
+    private var accessibilityPassportHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Text("Transit Atlas")
+                    .font(.headline)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) {
+                    atlasHeaderControls
+                }
+                .fixedSize()
+                .layoutPriority(1)
+            }
             passportEntry(fullWidth: true)
         }
     }
@@ -475,6 +495,7 @@ private struct CityAtlasView: View {
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .foregroundStyle(scope == .all && boundaryLevel == .province ? Color.white : .cyan)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge) // AX glyphs outgrew the 44 pt target.
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -489,6 +510,7 @@ private struct CityAtlasView: View {
             cameraRevision &+= 1
         } label: {
             Image(systemName: "scope")
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }

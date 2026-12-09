@@ -75,6 +75,26 @@ class RailPassportTests(unittest.TestCase):
         self.assertIn("stamp.rule", unearned)
         self.assertNotIn("earnedDescription", unearned)
 
+    def test_accessibility_cities_header_keeps_filters_and_reset_apart(self):
+        atlas = (IOS / "Views/CityAtlasView.swift").read_text()
+        header = section(atlas, "    private var header: some View {", "    private var stackedPassportHeader")
+        self.assertIn("isAccessibilitySize {\n                    accessibilityPassportHeader", header)
+        stacked = section(atlas, "    private var accessibilityPassportHeader: some View {", "    private func headerRow(")
+        row, entry = stacked.split("passportEntry(fullWidth: true)", 1)
+        self.assertIn("VStack(alignment: .leading, spacing: 12)", row)
+        self.assertIn("HStack(alignment: .top, spacing: 12)", row)
+        self.assertIn(".lineLimit(nil)", row)
+        controls = row.split("HStack(spacing: 8) {", 1)[1]
+        self.assertIn("atlasHeaderControls", controls)
+        self.assertIn(".fixedSize()\n                .layoutPriority(1)", controls)
+        # Glyphs stop growing at the largest standard size so each fits its 44 pt
+        # target; standard sizes (up to xxxLarge) are unaffected.
+        glyphs = section(atlas, "    private var atlasHeaderControls: some View {", "    private func focusSelection(")
+        self.assertEqual(glyphs.count(".dynamicTypeSize(...DynamicTypeSize.xxxLarge)"), 2)
+        self.assertEqual(glyphs.count(".frame(width: 44, height: 44)"), 2)
+        # Title, Filters, Reset, then the full-width entry, in reading order.
+        self.assertLess(row.index('Text("Transit Atlas")'), row.index("atlasHeaderControls"))
+
     def test_passport_ships_on_ios_devices_not_only_the_simulator(self):
         view = (IOS / "Views/RailPassportView.swift").read_text()
         gate = section(view, "static var isAvailable: Bool {", "\n    }\n")
