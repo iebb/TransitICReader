@@ -501,6 +501,9 @@ private struct CityAtlasView: View {
         }
         .accessibilityLabel("Filters")
         .accessibilityValue(Text(verbatim: "\(scope.title), \(boundaryLevel.title)"))
+        .accessibilityShowsLargeContentViewer {
+            Label("Filters", systemImage: "line.3.horizontal.decrease")
+        }
 
         Button {
             scope = .all
@@ -516,6 +519,9 @@ private struct CityAtlasView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Reset atlas view")
+        .accessibilityShowsLargeContentViewer {
+            Label("Reset atlas view", systemImage: "scope")
+        }
     }
 
     private func focusSelection() {

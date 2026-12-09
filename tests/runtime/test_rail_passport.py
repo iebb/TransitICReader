@@ -57,6 +57,10 @@ class RailPassportTests(unittest.TestCase):
                 "ko": "저장된 승차 기록을 확인하지 못했어요",
                 "zh-Hans": "无法检查已保存的乘车记录",
             },
+            # Camo 5693: Korean counts countries with 개국 (3개국 중 2개국).
+            "%@ of %@ country": {"ko": "%2$@개국 중 %1$@개국"},
+            "%@ of %@ countries": {"ko": "%2$@개국 중 %1$@개국"},
+            "%@ of %@ cities": {"ko": "%2$@개 도시 중 %1$@개"},
         }
         for key, values in expected.items():
             for language, value in values.items():
@@ -94,6 +98,19 @@ class RailPassportTests(unittest.TestCase):
         self.assertEqual(glyphs.count(".frame(width: 44, height: 44)"), 2)
         # Title, Filters, Reset, then the full-width entry, in reading order.
         self.assertLess(row.index('Text("Transit Atlas")'), row.index("atlasHeaderControls"))
+
+    def test_checking_reads_only_its_label(self):
+        source = (IOS / "Views/RailPassportView.swift").read_text()
+        checking = section(source, "        case .checking:", "        case .ready:")
+        self.assertIn(".accessibilityElement(children: .ignore)", checking)
+        self.assertIn('.accessibilityLabel(Text("Checking saved rides…", tableName: "RailPassport"))', checking)
+
+    def test_atlas_header_controls_offer_the_large_content_viewer(self):
+        atlas = (IOS / "Views/CityAtlasView.swift").read_text()
+        controls = section(atlas, "    private var atlasHeaderControls: some View {", "    private func focusSelection(")
+        self.assertIn('Label("Filters", systemImage: "line.3.horizontal.decrease")', controls)
+        self.assertIn('Label("Reset atlas view", systemImage: "scope")', controls)
+        self.assertEqual(controls.count(".accessibilityShowsLargeContentViewer {"), 2)
 
     def test_passport_ships_on_ios_devices_not_only_the_simulator(self):
         view = (IOS / "Views/RailPassportView.swift").read_text()
