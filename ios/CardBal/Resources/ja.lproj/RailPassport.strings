@@ -6,7 +6,7 @@
 "Checking saved rides…" = "保存した乗車記録を確認中…";
 "Earned" = "獲得済み";
 "Not yet earned" = "未獲得";
-"What counts" = "対象となる乗車記録";
+"What counts" = "獲得条件";
 "Couldn’t check saved rides" = "保存した乗車記録を確認できませんでした";
 "%@ of %@ city" = "%2$@都市中%1$@都市";
 "%@ of %@ cities" = "%2$@都市中%1$@都市";

@@ -6,7 +6,7 @@
 "Checking saved rides…" = "正在检查已保存的乘车记录…";
 "Earned" = "已获得";
 "Not yet earned" = "未获得";
-"What counts" = "计入条件";
+"What counts" = "获得条件";
 "Couldn’t check saved rides" = "无法检查已保存的乘车记录";
 "%@ of %@ city" = "已记录 %1$@ 座城市，目标 %2$@ 座";
 "%@ of %@ cities" = "已记录 %1$@ 座城市，目标 %2$@ 座";

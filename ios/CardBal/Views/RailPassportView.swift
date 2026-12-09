@@ -255,19 +255,23 @@ private struct PassportStampDetail: View {
                     PassportStatus(text: status, earned: earned, palette: palette)
                 }
             }
+            // Earned: only the after-earning sentence, 24 pt below the status.
+            // The before-earning rule belongs to stamps still to earn.
             if earned {
                 stamp.earnedDescription
                     .font(.body)
                     .foregroundStyle(palette.secondary)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("What counts", tableName: "RailPassport")
-                    .font(.headline)
-                    .foregroundStyle(palette.primary)
-                    .accessibilityAddTraits(.isHeader)
-                stamp.rule
-                    .font(.body)
-                    .foregroundStyle(palette.secondary)
+                    .accessibilityIdentifier("rail-passport-detail-earned")
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("What counts", tableName: "RailPassport")
+                        .font(.headline)
+                        .foregroundStyle(palette.primary)
+                        .accessibilityAddTraits(.isHeader)
+                    stamp.rule
+                        .font(.body)
+                        .foregroundStyle(palette.secondary)
+                }
             }
         }
         .fixedSize(horizontal: false, vertical: true)

@@ -46,6 +46,35 @@ class RailPassportTests(unittest.TestCase):
                     self.assertTrue(matching)
                     self.assertEqual({classifications.get(key, {}).get("type") for key in matching}, {"地铁"})
 
+    def test_detail_heading_and_failure_copy_follow_camo(self):
+        from tools.localization import catalogs
+        tables = catalogs("RailPassport")
+        expected = {
+            "What counts": {"en": "What counts", "ja": "獲得条件", "ko": "획득 조건", "zh-Hans": "获得条件"},
+            "Couldn’t check saved rides": {
+                "en": "Couldn’t check saved rides",
+                "ja": "保存した乗車記録を確認できませんでした",
+                "ko": "저장된 승차 기록을 확인하지 못했어요",
+                "zh-Hans": "无法检查已保存的乘车记录",
+            },
+        }
+        for key, values in expected.items():
+            for language, value in values.items():
+                with self.subTest(key=key, language=language):
+                    self.assertEqual(tables[language][key], value)
+
+    def test_earned_detail_shows_only_the_after_earning_sentence(self):
+        source = (IOS / "Views/RailPassportView.swift").read_text()
+        detail = section(source, "private struct PassportStampDetail", "private struct PassportStatus")
+        earned, unearned = detail.split("if earned {", 1)[1].split("} else {", 1)
+        unearned = unearned.split(".fixedSize(", 1)[0]
+        self.assertIn("stamp.earnedDescription", earned)
+        self.assertNotIn("What counts", earned)
+        self.assertNotIn("stamp.rule", earned)
+        self.assertIn('Text("What counts", tableName: "RailPassport")', unearned)
+        self.assertIn("stamp.rule", unearned)
+        self.assertNotIn("earnedDescription", unearned)
+
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "Requires macOS Swift and SQLite3")
     def test_generated_saved_records_completion_reopen_and_erase(self):
         utils = (IOS / "NFC/NFCUtils.swift").read_text()
