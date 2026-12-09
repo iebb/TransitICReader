@@ -1,0 +1,26 @@
+/* iPhone Simulator Rail Passport preview; not part of the shared Android catalog. */
+"Rail Passport" = "Rail Passport";
+"Collect stamps from rides saved in CardBal." = "Collect stamps from rides saved in CardBal.";
+"No stamps yet" = "No stamps yet";
+"Stamps count saved rides that CardBal can match to supported places. Some rides may not count." = "Stamps count saved rides that CardBal can match to supported places. Some rides may not count.";
+"Checking saved rides…" = "Checking saved rides…";
+"Earned" = "Earned";
+"Not yet earned" = "Not yet earned";
+"What counts" = "What counts";
+"Couldn’t check saved rides" = "Couldn’t check saved rides";
+"%@ of %@ city" = "%@ of %@ city";
+"%@ of %@ cities" = "%@ of %@ cities";
+"%@ of %@ country" = "%@ of %@ country";
+"%@ of %@ countries" = "%@ of %@ countries";
+"First Ride" = "First Ride";
+"Save a ride that CardBal can match to a supported place." = "Save a ride that CardBal can match to a supported place.";
+"Your first matched ride was recorded in CardBal." = "Your first matched ride was recorded in CardBal.";
+"City Hopper" = "City Hopper";
+"Record rides in 3 different cities." = "Record rides in 3 different cities.";
+"You recorded rides in 3 different cities." = "You recorded rides in 3 different cities.";
+"City Collector" = "City Collector";
+"Record rides in 10 different cities." = "Record rides in 10 different cities.";
+"You recorded rides in 10 different cities." = "You recorded rides in 10 different cities.";
+"Three Countries" = "Three Countries";
+"Record rides in 3 different countries." = "Record rides in 3 different countries.";
+"You recorded rides in 3 different countries." = "You recorded rides in 3 different countries.";

@@ -197,7 +197,7 @@ final class Wallet {
     var deletedCards: [String: Date] = [:]
     func autoApplyPresetIfMatching(id: String) {}
     func markMapDataChanged() {}
-    func save() -> Bool { true }
+    func save(passportChanged: Bool = false) -> Bool { true }
     func mergeRawRecords(existing: [String], incoming: [String], family: String, technology: String, kind: RawHistoryKind) -> [String] {
         var seen = Set<String>(); return (incoming + existing).filter { seen.insert($0).inserted }
     }

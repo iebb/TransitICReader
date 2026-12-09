@@ -1,0 +1,26 @@
+/* iPhone Simulator Rail Passport preview; not part of the shared Android catalog. */
+"Rail Passport" = "铁路护照";
+"Collect stamps from rides saved in CardBal." = "用保存在 CardBal 中的乘车记录收集印章。";
+"No stamps yet" = "暂无印章";
+"Stamps count saved rides that CardBal can match to supported places. Some rides may not count." = "只有能匹配到受支持地点的已保存乘车记录才计入。部分记录可能不计入。";
+"Checking saved rides…" = "正在检查已保存的乘车记录…";
+"Earned" = "已获得";
+"Not yet earned" = "未获得";
+"What counts" = "计入条件";
+"Couldn’t check saved rides" = "无法检查已保存的乘车记录";
+"%@ of %@ city" = "已记录 %1$@ 座城市，目标 %2$@ 座";
+"%@ of %@ cities" = "已记录 %1$@ 座城市，目标 %2$@ 座";
+"%@ of %@ country" = "已记录 %1$@ 个国家，目标 %2$@ 个";
+"%@ of %@ countries" = "已记录 %1$@ 个国家，目标 %2$@ 个";
+"First Ride" = "初次乘车";
+"Save a ride that CardBal can match to a supported place." = "保存一条 CardBal 能匹配到受支持地点的乘车记录。";
+"Your first matched ride was recorded in CardBal." = "CardBal 已保存你的第一条成功匹配地点的乘车记录。";
+"City Hopper" = "三城之旅";
+"Record rides in 3 different cities." = "记录在 3 座不同城市的乘车行程。";
+"You recorded rides in 3 different cities." = "你已记录在 3 座不同城市的乘车行程。";
+"City Collector" = "城市收藏家";
+"Record rides in 10 different cities." = "记录在 10 座不同城市的乘车行程。";
+"You recorded rides in 10 different cities." = "你已记录在 10 座不同城市的乘车行程。";
+"Three Countries" = "三国足迹";
+"Record rides in 3 different countries." = "记录在 3 个不同国家的乘车行程。";
+"You recorded rides in 3 different countries." = "你已记录在 3 个不同国家的乘车行程。";

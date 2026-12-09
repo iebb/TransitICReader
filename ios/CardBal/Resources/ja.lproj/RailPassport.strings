@@ -1,0 +1,26 @@
+/* iPhone Simulator Rail Passport preview; not part of the shared Android catalog. */
+"Rail Passport" = "鉄道パスポート";
+"Collect stamps from rides saved in CardBal." = "CardBalに保存した乗車記録でスタンプを集めましょう。";
+"No stamps yet" = "まだスタンプがありません";
+"Stamps count saved rides that CardBal can match to supported places. Some rides may not count." = "対応する場所に照合できた乗車記録がスタンプの対象です。一部の乗車記録は対象にならないことがあります。";
+"Checking saved rides…" = "保存した乗車記録を確認中…";
+"Earned" = "獲得済み";
+"Not yet earned" = "未獲得";
+"What counts" = "対象となる乗車記録";
+"Couldn’t check saved rides" = "保存した乗車記録を確認できませんでした";
+"%@ of %@ city" = "%2$@都市中%1$@都市";
+"%@ of %@ cities" = "%2$@都市中%1$@都市";
+"%@ of %@ country" = "%2$@か国中%1$@か国";
+"%@ of %@ countries" = "%2$@か国中%1$@か国";
+"First Ride" = "はじめての乗車";
+"Save a ride that CardBal can match to a supported place." = "CardBalが対応する場所に照合できる乗車記録を保存しましょう。";
+"Your first matched ride was recorded in CardBal." = "初めて場所を照合できた乗車記録がCardBalに保存されました。";
+"City Hopper" = "3都市めぐり";
+"Record rides in 3 different cities." = "3つの異なる都市での乗車記録を保存しましょう。";
+"You recorded rides in 3 different cities." = "3つの異なる都市での乗車を記録しました。";
+"City Collector" = "都市コレクター";
+"Record rides in 10 different cities." = "10の異なる都市での乗車記録を保存しましょう。";
+"You recorded rides in 10 different cities." = "10の異なる都市での乗車を記録しました。";
+"Three Countries" = "3か国の足あと";
+"Record rides in 3 different countries." = "3つの異なる国での乗車記録を保存しましょう。";
+"You recorded rides in 3 different countries." = "3つの異なる国での乗車を記録しました。";

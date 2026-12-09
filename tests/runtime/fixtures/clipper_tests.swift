@@ -45,7 +45,7 @@ final class ClipperTestWallet {
     var savedData: Data?
     var mapDataRevision = 0
     func markMapDataChanged() { mapDataRevision += 1 }
-    func save() { savedData = try! JSONEncoder().encode(cards) }
+    func save(passportErased: Bool = false) { savedData = try! JSONEncoder().encode(cards) }
 }
 
 struct UnrelatedDecoder: TransitCardDecoder {

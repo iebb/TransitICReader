@@ -9,6 +9,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
+NATIVE_PREVIEW_TABLE = "RailPassport"
 LANGUAGES = {"en": "values", "zh-Hans": "values-zh-rCN", "ja": "values-ja", "ko": "values-ko"}
 ENTRY = re.compile(r'("(?:\\.|[^"\\])*")\s*=\s*("(?:\\.|[^"\\])*")\s*;')
 PLACEHOLDER = re.compile(r"%(?:(\d+)\$)?(?:[-+0 #]*\d*(?:\.\d+)?)(?:ll|l)?([@diuoxXfFeEgGs])")
@@ -27,10 +28,10 @@ INVARIANTS = {
 }
 
 
-def catalogs():
+def catalogs(table_name="Localizable"):
     tables = {}
     for language in LANGUAGES:
-        entries = ENTRY.findall((ROOT / f"ios/CardBal/Resources/{language}.lproj/Localizable.strings").read_text())
+        entries = ENTRY.findall((ROOT / f"ios/CardBal/Resources/{language}.lproj/{table_name}.strings").read_text())
         table = {}
         for raw_key, raw_value in entries:
             key, value = json.loads(raw_key), json.loads(raw_value)
@@ -120,6 +121,8 @@ def is_covered(text, tables, depth=0):
 
 def source_errors(tables):
     errors = []
+    preview_tables = catalogs(NATIVE_PREVIEW_TABLE)
+    preview_table_argument = re.compile(r',\s*tableName:\s*"RailPassport"')
     swift_calls = re.compile(
         r'(?:Text|Label|Button|Toggle|Picker|Section|Link|ColorPicker|LabeledContent|DisclosureGroup|TextField|'
         r'navigationTitle|accessibilityLabel|accessibilityHint|alert|NSLocalizedString)'
@@ -151,7 +154,9 @@ def source_errors(tables):
             if "\\(" in raw or "$" in raw:
                 continue
             text = json.loads(raw)
-            if not is_covered(text, tables):
+            is_preview = path.suffix == ".swift" and preview_table_argument.match(source, match.end())
+            covered = text in preview_tables["en"] if is_preview else is_covered(text, tables)
+            if not covered:
                 line = source.count("\n", 0, match.start()) + 1
                 errors.append(f"{path.relative_to(ROOT)}:{line}: untranslated {text!r}")
     return sorted(set(errors))
@@ -163,7 +168,9 @@ def main():
     parser.add_argument("--swift-strings", type=Path, help="Directory containing compiler .stringsdata files")
     args = parser.parse_args()
     tables = catalogs()
+    preview_tables = catalogs(NATIVE_PREVIEW_TABLE)
     errors = check(tables)
+    errors += [f"{NATIVE_PREVIEW_TABLE}: {error}" for error in check(preview_tables)]
     if args.check:
         errors += source_errors(tables)
     if args.swift_strings:
@@ -171,11 +178,14 @@ def main():
         if not paths:
             errors.append(f"No compiler .stringsdata files in {args.swift_strings}")
         for path in paths:
-            for entry in json.loads(path.read_text()).get("tables", {}).get("Localizable", []):
-                if entry["key"] not in tables["en"]:
-                    errors.append(f"{path.name}: missing compiler key {entry['key']!r}")
+            extracted = json.loads(path.read_text()).get("tables", {})
+            for name, catalog in [("Localizable", tables), (NATIVE_PREVIEW_TABLE, preview_tables)]:
+                for entry in extracted.get(name, []):
+                    if entry["key"] not in catalog["en"]:
+                        errors.append(f"{path.name}: {name} missing compiler key {entry['key']!r}")
     if errors:
         raise SystemExit("\n".join(errors))
+    # The iPhone-only preview table is checked above, never exported to Android.
     for path, content in outputs(tables).items():
         if args.check:
             if not path.exists() or path.read_text() != content:

@@ -33,6 +33,10 @@ class WalletPersistenceTests(unittest.TestCase):
         # Isolate test defaults from all real app preferences.
         methods = methods.replace("UserDefaults.standard", "defaults")
         backup = source[source.index("struct CardBackupData:"):source.index("struct CardBackupImportResult")]
+        core = (STORE.parent / "RailPassport.swift").read_text()
+        stamp = core[core.index("enum RailPassportStamp:"):core.index("enum RailPassportPhase:")]
+        ledger = core[core.index("struct RailPassportLedger {"):core.index("@MainActor\nfinal class RailPassportStore")]
+        ledger_accessor = re.search(r"^    var railPassportLedger: .*?^    }", source, re.M | re.S).group()
         harness = r'''
 import Foundation
 import SQLite3
@@ -54,6 +58,9 @@ final class Wallet {
     let localDataUpdatedAtKey = "local"
     let lastAppliedCloudUpdateKey = "applied"
     let defaults = UserDefaults(suiteName: UUID().uuidString)!
+    var railPassportEvidencePending = false
+    var railPassportErasePending = false
+    var railPassportRevision = 0
     init(_ path: String) { dbPath = path; openDatabase(); load() }
     deinit { sqlite3_close(db) }
     func markMapDataChanged() {}
@@ -67,7 +74,7 @@ final class Wallet {
     }
     func ensureCardFaceDirectoryExists() throws {}
     func cardFaceFileURL(fileName: String) -> URL { fatalError("No image IO in persistence tests") }
-''' + methods + "\n}\n" + backup + r'''
+''' + methods + "\n" + ledger_accessor + "\n}\n" + stamp + ledger + backup + r'''
 let directory = URL(fileURLWithPath: CommandLine.arguments[1])
 func wallet(_ name: String) -> Wallet { Wallet(directory.appendingPathComponent(name).path) }
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -77,12 +84,17 @@ let old = SavedCardRecord(id: "卡片-'A", scannedAt: Date(timeIntervalSince1970
 let other = SavedCardRecord(id: "B", scannedAt: Date(timeIntervalSince1970: 200))
 let first = wallet("local.sqlite")
 first.cards = [old, other]
-check(first.save(), "Initial save failed")
+check(first.save(passportChanged: true), "Initial save failed")
+check(first.railPassportRevision == 1, "Saved evidence did not produce one revision")
+check(first.save() && first.railPassportRevision == 1, "Unrelated save changed the passport revision")
+_ = try first.railPassportLedger.retain([.firstRide])
 let stale = wallet("stale.sqlite")
 stale.cards = first.cards
 check(stale.save(), "Stale fixture save failed")
 first.deleteCard(old.id)
 let reopened = wallet("local.sqlite")
+let remainingStamps = try reopened.railPassportLedger.read()
+check(first.railPassportRevision == 2 && remainingStamps.isEmpty, "Committed erase did not invalidate earned flags")
 check(reopened.cards == [other], "Deleted card returned after reopening SQLite")
 check(reopened.deletedCards[old.id] != nil, "Deletion marker was not persisted")
 check(!reopened.mergeSQLite(from: URL(fileURLWithPath: stale.dbPath)), "Stale SQLite resurrected card")
