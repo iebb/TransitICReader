@@ -192,6 +192,7 @@ internal val localizedResources = mapOf(
     "Check Online" to R.string.text_a38c5517b7c50db6,
     "Check any prefilled code before submitting. Station details appear on the public request list; card and device IDs stay private." to R.string.text_8f174692a154f1e2,
     "Check your transit card" to R.string.text_f007f43b2b65ac1e,
+    "Checking NFC availability…" to R.string.text_00f1aa96b08293d7,
     "Checking Octopus online… Keep the card in place." to R.string.text_2b1c4b424ab89ed3,
     "Checking..." to R.string.text_2e5f79bb94a8c40b,
     "China" to R.string.text_10436829032f361a,

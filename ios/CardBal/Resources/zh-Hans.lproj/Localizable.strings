@@ -735,6 +735,7 @@
 "NFC active" = "NFC 已启用";
 "NFC idle" = "NFC 待机";
 "NFC is not available." = "NFC 不可用。";
+"Checking NFC availability…" = "正在确认 NFC 是否可用…";
 "NFC reader" = "NFC 读卡器";
 "Naha Bus" = "那霸巴士";
 "New Balance" = "新余额";

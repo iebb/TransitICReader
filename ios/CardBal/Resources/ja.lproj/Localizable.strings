@@ -735,6 +735,7 @@
 "NFC active" = "NFC 有効";
 "NFC idle" = "NFC 待機中";
 "NFC is not available." = "NFC を使用できません。";
+"Checking NFC availability…" = "NFC を使用できるか確認しています…";
 "NFC reader" = "NFC リーダー";
 "Naha Bus" = "那覇バス";
 "New Balance" = "新しい残高";

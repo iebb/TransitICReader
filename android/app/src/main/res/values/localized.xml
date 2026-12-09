@@ -185,6 +185,7 @@
     <string name="text_a38c5517b7c50db6" formatted="false">"Check Online"</string>
     <string name="text_8f174692a154f1e2" formatted="false">"Check any prefilled code before submitting. Station details appear on the public request list; card and device IDs stay private."</string>
     <string name="text_f007f43b2b65ac1e" formatted="false">"Check your transit card"</string>
+    <string name="text_00f1aa96b08293d7" formatted="false">"Checking NFC availability…"</string>
     <string name="text_2b1c4b424ab89ed3" formatted="false">"Checking Octopus online… Keep the card in place."</string>
     <string name="text_2e5f79bb94a8c40b" formatted="false">"Checking..."</string>
     <string name="text_10436829032f361a" formatted="false">"China"</string>

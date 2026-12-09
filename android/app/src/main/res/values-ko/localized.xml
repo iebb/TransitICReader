@@ -185,6 +185,7 @@
     <string name="text_a38c5517b7c50db6" formatted="false">"온라인 조회"</string>
     <string name="text_8f174692a154f1e2" formatted="false">"제출 전에 자동 입력된 코드를 확인하세요. 역 정보는 공개 목록에 표시되지만 카드와 기기 ID는 공개되지 않습니다."</string>
     <string name="text_f007f43b2b65ac1e" formatted="false">"교통카드 확인"</string>
+    <string name="text_00f1aa96b08293d7" formatted="false">"NFC를 사용할 수 있는지 확인하는 중…"</string>
     <string name="text_2b1c4b424ab89ed3" formatted="false">"옥토퍼스를 온라인으로 조회하는 중… 카드를 움직이지 마세요."</string>
     <string name="text_2e5f79bb94a8c40b" formatted="false">"조회 중…"</string>
     <string name="text_10436829032f361a" formatted="false">"중국"</string>
