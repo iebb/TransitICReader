@@ -908,7 +908,12 @@
             ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
             CLANG_ENABLE_MODULES = YES;
             CODE_SIGN_ENTITLEMENTS = ios/CardBalClip/CardBalClip.entitlements;
+            CARDBAL_CODE_SIGN_IDENTITY = "Apple Development";
+            CARDBAL_CODE_SIGN_STYLE = Automatic;
             CODE_SIGN_STYLE = Automatic;
+            "CODE_SIGN_STYLE[sdk=iphoneos*]" = "$(CARDBAL_CODE_SIGN_STYLE)";
+            "CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "$(CARDBAL_CODE_SIGN_IDENTITY)";
+            "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "$(CARDBAL_CLIP_PROVISIONING_PROFILE)";
             CURRENT_PROJECT_VERSION = 81;
             DEVELOPMENT_TEAM = 7P8CLHDH5G;
             GENERATE_INFOPLIST_FILE = NO;
