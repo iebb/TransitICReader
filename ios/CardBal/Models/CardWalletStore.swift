@@ -86,7 +86,6 @@ class CardWalletStore: ObservableObject {
     private let lastUploadedCloudUpdateKey = "cardbal_last_uploaded_cloud_update_at"
 
     init() {
-        #if targetEnvironment(simulator)
         defer {
             // Observe saved evidence from launch, even if Cities is never opened.
             Task { @MainActor [weak self] in
@@ -94,7 +93,6 @@ class CardWalletStore: ObservableObject {
                 _ = self?.railPassport
             }
         }
-        #endif
         openDatabase()
         if let url = Self.sampleBackupURL {
             do {

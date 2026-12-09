@@ -75,6 +75,21 @@ class RailPassportTests(unittest.TestCase):
         self.assertIn("stamp.rule", unearned)
         self.assertNotIn("earnedDescription", unearned)
 
+    def test_passport_ships_on_ios_devices_not_only_the_simulator(self):
+        view = (IOS / "Views/RailPassportView.swift").read_text()
+        gate = section(view, "static var isAvailable: Bool {", "\n    }\n")
+        self.assertNotIn("targetEnvironment(simulator)", gate)
+        self.assertNotIn("SIMULATOR_MODEL_IDENTIFIER", gate)
+        self.assertIn("targetEnvironment(macCatalyst)", gate)
+        atlas = (IOS / "Views/CityAtlasView.swift").read_text()
+        sheet = section(atlas, ".sheet(isPresented: $showsPassport", "\n        }\n")
+        self.assertIn("RailPassportView(store: store.railPassport)", sheet)
+        self.assertNotIn("EmptyView()", sheet)
+        store = (IOS / "Models/CardWalletStore.swift").read_text()
+        init = section(store, "    init() {", "openDatabase()")
+        self.assertIn("RailPassportView.isAvailable", init)
+        self.assertNotIn("targetEnvironment(simulator)", init)
+
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "Requires macOS Swift and SQLite3")
     def test_generated_saved_records_completion_reopen_and_erase(self):
         utils = (IOS / "NFC/NFCUtils.swift").read_text()

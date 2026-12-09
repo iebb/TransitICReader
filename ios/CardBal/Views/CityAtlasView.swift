@@ -169,11 +169,7 @@ private struct CityAtlasView: View {
                 .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showsPassport, onDismiss: { passportEntryFocused = true }) {
-            #if targetEnvironment(simulator)
             RailPassportView(store: store.railPassport)
-            #else
-            EmptyView()
-            #endif
         }
     }
 

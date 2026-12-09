@@ -185,7 +185,7 @@ def main():
                         errors.append(f"{path.name}: {name} missing compiler key {entry['key']!r}")
     if errors:
         raise SystemExit("\n".join(errors))
-    # The iPhone-only preview table is checked above, never exported to Android.
+    # The iOS-only RailPassport table is checked above, never exported to Android.
     for path, content in outputs(tables).items():
         if args.check:
             if not path.exists() or path.read_text() != content:
