@@ -1,0 +1,26 @@
+{
+  "expectedCurrent": {
+    "en-US": {
+      "titleSha256": "325e4f850eb0ab83f1d6eb9e50cf49744ccc8555217cc2cd798745c195384ee8",
+      "shortDescriptionSha256": "3285f49007e0d360ecd2f3ff4a6ce953fd26110f16ec2d0542a26b13e728ab45",
+      "fullDescriptionSha256": "e1cb6181027f5ca8a4e0d2c5d03bb3acaddb31bd6639ab398910b53c359d9a9c"
+    }
+  },
+  "add": {
+    "ja-JP": {
+      "title": "CardBal 交通系ICカードリーダー",
+      "shortDescription": "Suica・T-money・Octopus・交通聯合カードの残高、乗車履歴、地図、生データを表示",
+      "fullDescription": "CardBalは、Androidスマートフォンを交通系ICカード・電子マネーのプロ仕様リーダーに変えるアプリです。カードをスマートフォンの背面にかざすだけで、残高、乗車履歴、カード情報、そしてその元になる生データまで確認できます。\n\n読み取る\n• 残高と残り回数\n• カードに記録がある範囲で、駅・路線・距離・運賃を含む乗車履歴\n• カード種別、番号、発行日、技術などのカード情報\n• すべてのレコードを色分けした16進データで表示し、項目ごとの内訳も確認。16進データ全体の書き出しにも対応\n\n移動を振り返る\n• 乗車マップで、カードに残るルートを地図に表示\n\nカードを管理する\n• 読み取ったカードをウォレットに保存。名前、アイコン、カードデザイン、自分で撮った写真も設定可能\n• バックアップファイルはAndroid版とiOS版のCardBalで共通\n• カード番号は「すべて表示」「一部」「非表示」から選べます\n\n駅データづくりに協力\n未登録の駅や間違った駅コードを、どのカードや乗車履歴からでも報告できます。地図にピンを置いて場所を伝えることもできます（任意）。\n\n対応カード\n日本（FeliCa）：Suica、PASMO、ICOCA、SUGOCA、nimoca、Kitaca、manaca、TOICA、はやかけん、SAPICA、IruCa、OKICAなど\n日本（電子マネー）：nanaco、楽天Edy、WAON\n中国（交通聯合）：北京、上海、広州、深圳など300以上の都市カード、City Union\n香港：Octopus\n韓国（KS X 6924）：T-money、EZL、Cashbee\nモンゴル：U-Money\nフランス（Calypso）：Lignes d'Azur\n\n読み取れる残高や履歴は、カードの種類・発行元・カードに保存された情報によって異なります。CardBalはカード情報を読み取るアプリで、チャージはできません。CardBalは独立したアプリであり、交通事業者とは提携していません。"
+    },
+    "zh-CN": {
+      "title": "CardBal 交通卡读卡器",
+      "shortDescription": "读取 Suica、T-money、八达通和交通联合卡：余额、乘车记录、地图与原始数据",
+      "fullDescription": "CardBal 让你的 Android 手机成为交通卡与储值卡的专业读卡器。把卡片贴近手机背面，即可查看余额、乘车记录、卡片详情，以及背后的原始数据。\n\n读取\n• 余额与剩余次数\n• 卡内有保存时，显示站点、线路、距离与票价的乘车记录\n• 卡片类型、卡号、发卡日期与技术等卡片信息\n• 每条记录以彩色标注的十六进制显示，并逐字段解析，还可完整导出十六进制数据\n\n回顾出行\n• 乘车地图呈现卡片记住的路线\n\n管理卡片\n• 将读取过的卡片保存到钱包，可设置名称、图标、卡面与自己拍的照片\n• 备份文件可在 Android 版和 iOS 版 CardBal 之间通用\n• 卡号可选择完整、部分或隐藏显示\n\n一起完善车站数据\n可从任意卡片或乘车记录报告未收录的车站或错误的站点代码，还可选择在地图上标出位置。\n\n支持的卡片\n日本（FeliCa）：Suica、PASMO、ICOCA、SUGOCA、nimoca、Kitaca、manaca、TOICA、Hayakaken、SAPICA、IruCa、OKICA 等\n日本（电子钱包）：nanaco、乐天 Edy、WAON\n中国（交通联合）：北京、上海、广州、深圳等 300 多个城市卡，以及城市一卡通\n中国香港：八达通\n韩国（KS X 6924）：T-money、EZL、Cashbee\n蒙古国：U-Money\n法国（Calypso）：Lignes d'Azur\n\n可读取的余额与记录取决于卡片、发卡方以及卡内存储的数据。CardBal 用于读取卡片信息，无法充值。CardBal 是独立应用，与交通运营商没有隶属关系。"
+    },
+    "ko-KR": {
+      "title": "CardBal 교통카드 리더",
+      "shortDescription": "Suica, 티머니, 옥토퍼스, 교통연합 카드의 잔액, 승차 내역, 지도, 원시 데이터 확인",
+      "fullDescription": "CardBal은 Android 휴대전화를 교통카드와 선불카드를 위한 프로 리더로 바꿔줘요. 카드를 휴대전화 뒷면에 대면 잔액, 승차 내역, 카드 정보, 그리고 그 바탕이 되는 원시 데이터까지 확인할 수 있어요.\n\n읽기\n• 잔액과 남은 횟수\n• 카드에 저장된 경우 역, 노선, 거리, 요금을 포함한 승차 내역\n• 카드 종류, 번호, 발급일, 기술 등 카드 정보\n• 모든 기록을 색으로 구분한 16진수와 항목별 분석으로 보여 주고, 전체 16진수 데이터 내보내기\n\n이동 기록 보기\n• 승차 지도로 카드에 남은 경로를 지도에 표시\n\n카드 관리\n• 읽은 카드를 지갑에 저장하고 이름, 아이콘, 카드 디자인, 직접 찍은 사진을 설정\n• Android와 iOS의 CardBal에서 함께 쓸 수 있는 백업 파일\n• 카드 번호는 전체, 일부, 숨김 중에서 선택\n\n역 정보 개선에 참여\n어떤 카드나 승차 기록에서든 빠진 역이나 잘못된 역 코드를 신고할 수 있어요. 원하면 지도에 핀을 꽂아 위치도 알려 줄 수 있어요.\n\n지원 카드\n일본(FeliCa): Suica, PASMO, ICOCA, SUGOCA, nimoca, Kitaca, manaca, TOICA, Hayakaken, SAPICA, IruCa, OKICA 등\n일본(전자화폐): nanaco, 라쿠텐 Edy, WAON\n중국(교통연합): 베이징, 상하이, 광저우, 선전 등 300개 이상 도시 카드, City Union\n홍콩: 옥토퍼스\n한국(KS X 6924): 티머니, EZL, 캐시비\n몽골: U-Money\n프랑스(Calypso): Lignes d'Azur\n\n읽을 수 있는 잔액과 내역은 카드, 발급사, 카드에 저장된 데이터에 따라 달라요. CardBal은 카드 정보를 읽는 앱이며 충전은 할 수 없어요. CardBal은 독립 앱이며 교통 운영사와 제휴 관계가 없어요."
+    }
+  }
+}
