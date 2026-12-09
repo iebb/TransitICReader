@@ -77,7 +77,7 @@ import Foundation
     def test_external_scan_retirement_and_amount_visibility(self):
         from tests.runtime.test_dual_applications import method
         source = (ROOT / 'ios/CardBal/NFC/NFCTransitReader.swift').read_text()
-        start = method(source, 'startScanning').split('        #endif')[0] + '\n        builtInStarts += 1\n    }'
+        start = method(source, 'startScanning').split('        #endif')[0] + '\n        builtInStarts += 1\n        builtInPINs.append(suzhouPIN != nil)\n    }'
         start = start.replace('        #if !APPCLIP\n', '')
         cancel = method(source, 'cancelScanning')
         cancel = re.sub(r'        #if canImport\(CoreNFC\).*?        #endif', '', cancel, flags=re.S)
@@ -141,6 +141,7 @@ struct DebugLog {
     var pendingManualScan: Task<Void, Never>?
     var readinessWaiters: [CheckedContinuation<Readiness, Never>] = []
     var builtInStarts = 0
+    var builtInPINs: [Bool] = []
     func prepareBuiltInReadiness(acceptLateSuccess: Bool = false) async -> Readiness {
         await withCheckedContinuation { readinessWaiters.append($0) }
     }
@@ -207,6 +208,18 @@ func showsAmount(_ transaction: Transaction) -> Bool { PREDICATE }
         await backgroundTask.value
         precondition(retry.builtInStarts == 1 && !retry.isPreparingScan)
         UIApplication.shared.applicationState = .active
+
+        // A wallet-PIN rescan waits for the same readiness check and keeps its PIN.
+        retry.scanReadiness = .unknown
+        retry.requestScan(options: [.iso14443], suzhouPIN: ChineseLocalProtocol.SuzhouPIN())
+        let pinned = await retry.nextReadinessWaiter()
+        let pinnedTask = retry.pendingManualScan!
+        pinned.resume(returning: .available)
+        await pinnedTask.value
+        precondition(retry.builtInStarts == 2 && retry.builtInPINs == [false, true], "Wallet PIN scan lost its PIN")
+        retry.scanReadiness = .available
+        retry.requestScan(options: [.iso14443], suzhouPIN: ChineseLocalProtocol.SuzhouPIN())
+        precondition(retry.builtInStarts == 3 && retry.builtInPINs == [false, true, true], "Ready wallet PIN scan lost its PIN")
 
         let reader = Reader()
         reader.startScanning()
