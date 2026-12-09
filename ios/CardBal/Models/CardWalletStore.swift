@@ -90,7 +90,7 @@ class CardWalletStore: ObservableObject {
         defer {
             // Observe saved evidence from launch, even if Cities is never opened.
             Task { @MainActor [weak self] in
-                guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+                guard RailPassportView.isAvailable else { return }
                 _ = self?.railPassport
             }
         }
