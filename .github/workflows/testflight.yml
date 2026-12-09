@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   ios:
-    if: github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/release/ios-2.8.1'
     # iPhone Duo layouts need the iOS 27.1 SDK or later; older SDKs build
     # an app that runs in a compatibility window on the Duo.
     runs-on: xcode-27
@@ -56,7 +56,7 @@ jobs:
             python3 -m tools.release.ios_build_number --version "$CANDIDATE_VERSION"
           fi
       - name: Bump closed version in repository
-        if: steps.build.outputs.version_bumped == 'true'
+        if: github.ref == 'refs/heads/master' && steps.build.outputs.version_bumped == 'true'
         env:
           BUMPED_VERSION: ${{ steps.build.outputs.ios_version }}
         run: |
