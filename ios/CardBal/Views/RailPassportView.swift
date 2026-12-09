@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// Copy specific to the isolated iPhone preview; the shared Localizable table
+// Copy specific to the iOS Rail Passport; the shared Localizable table
 // continues to drive Android and common controls such as Done and Try Again.
 enum RailPassportCopy {
     static var title: Text { Text("Rail Passport", tableName: "RailPassport") }
@@ -9,12 +9,13 @@ enum RailPassportCopy {
 
 @MainActor
 struct RailPassportView: View {
+    /// Ships in the iOS app from 2.9.0 on devices and the Simulator. The Mac
+    /// Catalyst build keeps the 2.8 Cities screen until a Mac release is scoped.
     static var isAvailable: Bool {
-        #if targetEnvironment(simulator)
-        // The simulated model, not device geometry (see test_duo_state_contract).
-        ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"]?.hasPrefix("iPhone") == true
-        #else
+        #if targetEnvironment(macCatalyst)
         false
+        #else
+        true
         #endif
     }
 
