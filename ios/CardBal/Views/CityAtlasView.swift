@@ -286,11 +286,16 @@ private struct CityAtlasView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.panelAlignment)
                     .padding(12)
             } else {
+                // At accessibility sizes the header and summary are sized before the
+                // spacer, so the summary keeps its full height (stats and the taller
+                // city chips) instead of splitting the free space with the spacer.
+                let summaryPriority: Double = dynamicTypeSize.isAccessibilitySize ? 1 : 0
                 VStack(spacing: 12) {
                     header
                         .frame(maxWidth: placement.compactMaxWidth)
                         .atlasMeasureFrame("header")
                         .frame(maxWidth: .infinity, alignment: placement.sideAlignment)
+                        .layoutPriority(summaryPriority)
                     Spacer(minLength: 24)
                     if showsSummary {
                         bottomPanel
@@ -298,6 +303,7 @@ private struct CityAtlasView: View {
                             .atlasMeasureFrame("summary")
                             .frame(maxWidth: .infinity, alignment: placement.sideAlignment)
                             .padding(.bottom, 24) // Keep MapKit attribution below the floating panel.
+                            .layoutPriority(summaryPriority)
                     }
                 }
                 .padding(12)
@@ -592,6 +598,10 @@ private struct CityAtlasView: View {
                     CityAtlasStat(value: "\(cardCount)", label: "Cards")
                 }
 
+                // At accessibility sizes the chips stay in one sideways-scrolling row:
+                // each chip sizes to its text and the row (and panel) grows to the
+                // tallest chip, so no name or count is clipped. Standard sizes keep
+                // the fixed 44 pt chips.
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(visibleDisplayVisits) { visit in
@@ -608,7 +618,7 @@ private struct CityAtlasView: View {
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(visit.displayName)
                                             .font(.caption.weight(.semibold))
-                                            .lineLimit(1)
+                                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                                         Text(cityAtlasRecordCountText(visit.recordCount))
                                             .font(.caption2.monospacedDigit())
                                             .foregroundStyle(.white.opacity(0.55))
@@ -616,7 +626,9 @@ private struct CityAtlasView: View {
                                 }
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 10)
-                                .frame(height: 44)
+                                .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 6 : 0)
+                                .frame(height: dynamicTypeSize.isAccessibilitySize ? nil : 44)
+                                .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 44 : nil)
                                 .background(
                                     focusedCityID == visit.id
                                         ? visit.country.tint.opacity(0.14)
@@ -646,6 +658,9 @@ private struct CityAtlasView: View {
                         }
                     }
                 }
+                // Keep the row at its tallest chip so the stats above, not the
+                // chips, give way when the panel is offered less height.
+                .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 13)

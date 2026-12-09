@@ -117,6 +117,24 @@ class RailPassportTests(unittest.TestCase):
         # The 560 pt content cap still applies inside the page sheet.
         self.assertIn(".frame(maxWidth: 560, alignment: .leading)", source)
 
+    def test_accessibility_city_chips_scroll_sideways_without_clipping(self):
+        atlas = (IOS / "Views/CityAtlasView.swift").read_text()
+        chips = section(atlas, "                ScrollView(.horizontal, showsIndicators: false) {", "    @MainActor")
+        # One sideways row with 8 pt spacing at every size; no wrapping layout.
+        self.assertIn("HStack(spacing: 8) {", chips)
+        self.assertNotIn("LazyVGrid", chips)
+        # Accessibility sizes: chips size to their text; standard sizes keep 44 pt chips.
+        self.assertIn(".lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)", chips)
+        self.assertIn(".frame(height: dynamicTypeSize.isAccessibilitySize ? nil : 44)", chips)
+        self.assertIn(".frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 44 : nil)", chips)
+        self.assertNotIn(".frame(height: 44)", chips)
+        self.assertIn(".frame(width: 3, height: 27)", chips)
+        self.assertIn(".fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)", chips)
+        # The summary is not squeezed by the spacer at accessibility sizes.
+        compact = section(atlas, "                VStack(spacing: 12) {\n                    header", "                .padding(12)")
+        self.assertIn("let summaryPriority: Double = dynamicTypeSize.isAccessibilitySize ? 1 : 0", atlas)
+        self.assertEqual(compact.count(".layoutPriority(summaryPriority)"), 2)
+
     def test_atlas_header_controls_offer_the_large_content_viewer(self):
         atlas = (IOS / "Views/CityAtlasView.swift").read_text()
         controls = section(atlas, "    private var atlasHeaderControls: some View {", "    private func focusSelection(")
