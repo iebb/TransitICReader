@@ -572,11 +572,11 @@ struct ScanHomeView: View {
                let info = snapshot.rawSections.first(where: { $0.title == "SFI 15" })?.fields.first(where: { $0.title == "Payload" })?.value {
                 SuzhouPINButton { pin in
                     if let access = ChineseLocalProtocol.SuzhouPIN(cardInfo: Data(hexString: info), pin: pin) {
-                        reader.startScanning(options: [.iso14443], suzhouPIN: access)
+                        reader.requestScan(options: [.iso14443], suzhouPIN: access)
                     }
                 }
                 .id(snapshot.id)
-                .disabled(reader.isScanning)
+                .disabled(!reader.canRequestScan)
             }
             KeyValueRow(title: "Scanned", value: KSX6924DateFormatting.formatRawDateForDisplay(snapshot.scannedAt))
 

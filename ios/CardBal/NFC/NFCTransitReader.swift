@@ -124,10 +124,11 @@ final class NFCTransitReader: NSObject, ObservableObject {
     }
 
     func requestScan(options: CardPollingOption = [.iso18092, .iso14443, .iso15693],
+                     suzhouPIN: ChineseLocalProtocol.SuzhouPIN? = nil,
                      onUnavailable: (() -> Void)? = nil) {
         guard canRequestScan else { return }
         if scanReadiness == .available {
-            startScanning(options: options)
+            startScanning(options: options, suzhouPIN: suzhouPIN)
             return
         }
         guard UIApplication.shared.applicationState == .active else { return }
@@ -144,7 +145,7 @@ final class NFCTransitReader: NSObject, ObservableObject {
             guard !self.usesExternalReader else { return }
             #endif
             if resolved == .available {
-                self.startScanning(options: options)
+                self.startScanning(options: options, suzhouPIN: suzhouPIN)
             } else if let onUnavailable {
                 onUnavailable()
             } else {
