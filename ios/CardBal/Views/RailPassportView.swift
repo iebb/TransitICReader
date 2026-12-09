@@ -111,6 +111,9 @@ struct RailPassportView: View {
                     .foregroundStyle(palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // One stop that reads only the label, not the indeterminate value.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("Checking saved rides…", tableName: "RailPassport"))
         case .ready:
             if store.snapshot.hasEligibleRide == false && store.snapshot.earned.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {

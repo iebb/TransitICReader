@@ -10,8 +10,8 @@
 "Couldn’t check saved rides" = "저장된 승차 기록을 확인하지 못했어요";
 "%@ of %@ city" = "%2$@개 도시 중 %1$@개";
 "%@ of %@ cities" = "%2$@개 도시 중 %1$@개";
-"%@ of %@ country" = "%2$@개 나라 중 %1$@개";
-"%@ of %@ countries" = "%2$@개 나라 중 %1$@개";
+"%@ of %@ country" = "%2$@개국 중 %1$@개국";
+"%@ of %@ countries" = "%2$@개국 중 %1$@개국";
 "First Ride" = "첫 승차";
 "Save a ride that CardBal can match to a supported place." = "CardBal에서 지원하는 장소와 일치하는 승차 기록을 저장하세요.";
 "Your first matched ride was recorded in CardBal." = "장소를 확인할 수 있는 첫 승차 기록을 CardBal에 저장했어요.";
