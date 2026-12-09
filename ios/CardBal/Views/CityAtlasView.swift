@@ -37,6 +37,11 @@ private struct CityAtlasView: View {
     @State private var loadError: String?
     @State private var reloadToken = UUID()
 
+    @State private var showsPassport = false
+    @AccessibilityFocusState private var passportEntryFocused: Bool
+
+    private var canShowPassport: Bool { RailPassportView.isAvailable }
+
     private var availableCountries: Set<CityAtlasCountry> {
         CityAtlasCountry.available(cards: store.cards)
     }
@@ -143,7 +148,8 @@ private struct CityAtlasView: View {
             // One full-bleed map at a fixed tree position, flat or folded; an active
             // fold moves only the small control group in front of it.
             ZStack {
-                atlasMap(usesSidePanel: usesSidePanel, viewportSize: viewport.size)
+                atlasMap(usesSidePanel: usesSidePanel || (canShowPassport && controlFrames["panel"] != nil),
+                         viewportSize: viewport.size)
                 atlasControls(usesSidePanel: usesSidePanel, panelWidth: panelWidth)
             }
             .background(Color(red: 0.015, green: 0.035, blue: 0.07).ignoresSafeArea())
@@ -151,7 +157,8 @@ private struct CityAtlasView: View {
             .onPreferenceChange(AtlasControlSizeKey.self) { controlSizes = $0 }
             .onPreferenceChange(AtlasControlFrameKey.self) { controlFrames = $0 }
         }
-        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(canShowPassport ? nil : .dark)
         .task(id: cityDataRevision) {
             await reload()
         }
@@ -159,6 +166,14 @@ private struct CityAtlasView: View {
             CityAtlasDetailSheet(visit: visit)
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
+                .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showsPassport, onDismiss: { passportEntryFocused = true }) {
+            #if targetEnvironment(simulator)
+            RailPassportView(store: store.railPassport)
+            #else
+            EmptyView()
+            #endif
         }
     }
 
@@ -261,6 +276,19 @@ private struct CityAtlasView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.panelAlignment)
                     .padding(12)
                     .padding(.bottom, 24) // Keep MapKit attribution below a tall, scrolling panel.
+            } else if canShowPassport,
+                      placement.panelMaxHeight != nil || controlsViewport.size.height < 300 {
+                // Keep the entry reachable in short windows or on one side of a
+                // tabletop division, even when the compact header wraps at AX sizes.
+                let width = min(controlsViewport.size.width - 24,
+                                placement.compactMaxWidth ?? .infinity)
+                let height = min(placement.panelMaxHeight ?? .infinity,
+                                 max(0, controlsViewport.size.height - placement.panelTopOffset - 48))
+                sidePanel(localPanelWidth: max(0, width))
+                    .frame(maxHeight: height)
+                    .padding(.top, placement.panelTopOffset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.panelAlignment)
+                    .padding(12)
             } else {
                 VStack(spacing: 12) {
                     header
@@ -368,45 +396,19 @@ private struct CityAtlasView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 4) {
-            Text("Transit Atlas")
-                .font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-
-            Menu {
-                Picker("Countries", selection: $scope) {
-                    ForEach(availableScopes) { item in
-                        Text(item.title).tag(item)
+        Group {
+            if canShowPassport {
+                if dynamicTypeSize.isAccessibilitySize {
+                    stackedPassportHeader
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        headerRow(includesPassport: true)
+                        stackedPassportHeader
                     }
                 }
-                Picker("BOUNDARIES", selection: $boundaryLevel) {
-                    ForEach(CityAtlasBoundaryLevel.allCases) { item in
-                        Text(item.title).tag(item)
-                    }
-                }
-            } label: {
-                Image(systemName: "line.3.horizontal.decrease")
-                    .foregroundStyle(scope == .all && boundaryLevel == .province ? Color.white : .cyan)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            } else {
+                headerRow(includesPassport: false)
             }
-            .accessibilityLabel("Filters")
-            .accessibilityValue(Text(verbatim: "\(scope.title), \(boundaryLevel.title)"))
-
-            Button {
-                scope = .all
-                focusedCityID = nil
-                selectedCityID = nil
-                resetCameraRevision &+= 1
-                cameraRevision &+= 1
-            } label: {
-                Image(systemName: "scope")
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Reset atlas view")
         }
         .font(.body.weight(.medium))
         .foregroundStyle(.white)
@@ -416,6 +418,86 @@ private struct CityAtlasView: View {
         .cityAtlasRail()
         .onChange(of: scope) { _ in focusSelection() }
         .onChange(of: boundaryLevel) { _ in focusSelection() }
+    }
+
+    private var stackedPassportHeader: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            headerRow(includesPassport: false)
+            passportEntry(fullWidth: true)
+        }
+    }
+
+    private func headerRow(includesPassport: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text("Transit Atlas")
+                .font(.headline)
+                .fixedSize(horizontal: includesPassport, vertical: true)
+            Spacer(minLength: 8)
+            if includesPassport {
+                passportEntry(fullWidth: false)
+            }
+            atlasHeaderControls
+        }
+    }
+
+    private func passportEntry(fullWidth: Bool) -> some View {
+        Button {
+            guard selectedCityID == nil else { return }
+            showsPassport = true
+        } label: {
+            Label {
+                RailPassportCopy.title
+                    .fixedSize(horizontal: !fullWidth, vertical: true)
+            } icon: {
+                Image(systemName: "book.closed.fill")
+                    .accessibilityHidden(true)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 6)
+            .frame(minHeight: 44)
+            .frame(maxWidth: fullWidth ? .infinity : nil, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityFocused($passportEntryFocused)
+        .accessibilityIdentifier("rail-passport-entry")
+    }
+
+    @ViewBuilder
+    private var atlasHeaderControls: some View {
+        Menu {
+            Picker("Countries", selection: $scope) {
+                ForEach(availableScopes) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            Picker("BOUNDARIES", selection: $boundaryLevel) {
+                ForEach(CityAtlasBoundaryLevel.allCases) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .foregroundStyle(scope == .all && boundaryLevel == .province ? Color.white : .cyan)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Filters")
+        .accessibilityValue(Text(verbatim: "\(scope.title), \(boundaryLevel.title)"))
+
+        Button {
+            scope = .all
+            focusedCityID = nil
+            selectedCityID = nil
+            resetCameraRevision &+= 1
+            cameraRevision &+= 1
+        } label: {
+            Image(systemName: "scope")
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Reset atlas view")
     }
 
     private func focusSelection() {

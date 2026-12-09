@@ -19,6 +19,36 @@ class CardWalletStore: ObservableObject {
     @Published var syncProgress: Double = 0
     @Published var syncMessage: String?
     @Published private(set) var mapDataRevision: Int = 0
+    @Published private(set) var railPassportRevision: Int = 0
+    @MainActor private(set) lazy var railPassport = RailPassportStore(wallet: self)
+    private var railPassportEvidencePending = false
+    private var railPassportErasePending = false
+
+    func railPassportSavedHistory() throws -> [String] {
+        // Copy the committed rows on the wallet's connection. A second reader
+        // could hold a rollback-mode SQLite read lock during a scan's commit.
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, "SELECT json_data FROM cards", -1, &statement, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        var rows: [String] = []
+        var step = sqlite3_step(statement)
+        while step == SQLITE_ROW {
+            guard let text = sqlite3_column_text(statement, 0) else { throw CocoaError(.fileReadCorruptFile) }
+            rows.append(String(cString: text))
+            step = sqlite3_step(statement)
+        }
+        guard step == SQLITE_DONE else { throw CocoaError(.fileReadUnknown) }
+        return rows
+    }
+
+    var railPassportLedger: RailPassportLedger {
+        let directoryName = isSampleWallet ? "SampleRailPassport" : "RailPassport"
+        return RailPassportLedger(url: URL(fileURLWithPath: dbPath).deletingLastPathComponent()
+            .appendingPathComponent(directoryName, isDirectory: true)
+            .appendingPathComponent("earned.json"))
+    }
 
     private var db: OpaquePointer?
     // Development samples live outside the normal wallet and never sync to iCloud.
@@ -56,6 +86,15 @@ class CardWalletStore: ObservableObject {
     private let lastUploadedCloudUpdateKey = "cardbal_last_uploaded_cloud_update_at"
 
     init() {
+        #if targetEnvironment(simulator)
+        defer {
+            // Observe saved evidence from launch, even if Cities is never opened.
+            Task { @MainActor [weak self] in
+                guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+                _ = self?.railPassport
+            }
+        }
+        #endif
         openDatabase()
         if let url = Self.sampleBackupURL {
             do {
@@ -151,6 +190,7 @@ class CardWalletStore: ObservableObject {
                 return card.scannedAt <= deletedAt
             }
         }
+        if cards.count != previousCount { railPassportErasePending = true }
         return changed || cards.count != previousCount
     }
 
@@ -217,7 +257,7 @@ class CardWalletStore: ObservableObject {
             markMapDataChanged()
         }
         consolidateMatchingCards()
-        save()
+        save(passportChanged: true)
     }
 
     private func mergeRawRecords(existing: [String], incoming: [String], family: String, technology: String, kind: RawHistoryKind) -> [String] {
@@ -307,7 +347,9 @@ class CardWalletStore: ObservableObject {
             guard let index = cards.firstIndex(where: { $0.id == cardID }), canDelete(cards[index]) else { return }
             if var apps = cards[index].applications {
                 let evidence = Set(sourceRecordIDs ?? [])
+                var removed = false
                 for appIndex in apps.indices {
+                    let before = apps[appIndex].records.count
                     let appID = apps[appIndex].id
                     // Application history supplies only the displayed record's
                     // ID. Expand that evidence within this app and record kind.
@@ -325,12 +367,15 @@ class CardWalletStore: ObservableObject {
                               let timestamp = ClipperDecoder.tripEntryTimestamp(record.data) else { return false }
                         return clipperTrips.contains { $0.kind == record.kind && $0.timestamp == timestamp }
                     }
+                    removed = removed || apps[appIndex].records.count != before
                 }
+                guard removed else { return }
                 cards[index].applyApplications(apps)
                 markMapDataChanged()
-                save()
+                save(passportErased: true)
                 return
             }
+            let before = cards[index].rawTransactions.count + cards[index].rawTransitHistory.count
             // A displayed Clipper trip can represent both a tap-in and its
             // completed tap-out. Remove the whole group from this history.
             let clipperTripTimestamp = ICCardBrand.from(family: cards[index].cardFamily) == .clipper
@@ -354,8 +399,9 @@ class CardWalletStore: ObservableObject {
                     cards[index].rawTransitHistory.remove(at: i)
                 }
             }
+            guard before != cards[index].rawTransactions.count + cards[index].rawTransitHistory.count else { return }
             markMapDataChanged()
-            save()
+            save(passportErased: true)
         }
     }
 
@@ -553,7 +599,7 @@ class CardWalletStore: ObservableObject {
         }
         cards.remove(at: index)
         markMapDataChanged()
-        save()
+        save(passportErased: true)
     }
 
     func faceAssets() -> [SavedFaceAsset] {
@@ -938,7 +984,7 @@ class CardWalletStore: ObservableObject {
         }
 
         if changed {
-            guard save(scheduleCloudSync: false) else {
+            guard save(scheduleCloudSync: false, passportChanged: appliedMetadata) else {
                 restoreFailed = true
                 return false
             }
@@ -1161,7 +1207,7 @@ class CardWalletStore: ObservableObject {
         }
         consolidateMatchingCards()
         markMapDataChanged()
-        guard save() else {
+        guard save(passportChanged: true) else {
             throw CocoaError(.fileWriteUnknown)
         }
         return CardBackupImportResult(imported: backup.cards.count, replaced: replaced)
@@ -1187,7 +1233,7 @@ class CardWalletStore: ObservableObject {
         }
         consolidateMatchingCards()
         markMapDataChanged()
-        guard save() else {
+        guard save(passportChanged: true) else {
             throw CocoaError(.fileWriteUnknown)
         }
         return CardBackupImportResult(imported: snapshots.count, replaced: replaced)
@@ -1214,7 +1260,11 @@ class CardWalletStore: ObservableObject {
     /// Commit the entire wallet before returning, including an intentionally empty
     /// wallet. A delayed upsert-only save loses deletions and last-minute edits.
     @discardableResult
-    private func save(scheduleCloudSync: Bool = true) -> Bool {
+    private func save(scheduleCloudSync: Bool = true, passportChanged: Bool = false, passportErased: Bool = false) -> Bool {
+        // A failed save can be retried by a later wallet mutation; only publish
+        // evidence after the actual SQLite commit, not from in-memory cards.
+        railPassportEvidencePending = railPassportEvidencePending || passportChanged
+        railPassportErasePending = railPassportErasePending || passportErased
         if !isSampleWallet { resolveRemoteFaceSelections() }
         guard sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil) == SQLITE_OK else {
             syncMessage = "Unable to save cards. Please try again."
@@ -1239,8 +1289,19 @@ class CardWalletStore: ObservableObject {
             sqlite3_bind_double(stmt, 2, date.timeIntervalSince1970)
             guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
         }
+        if railPassportErasePending {
+            // Clear completion before committing an explicit erase, so a crash
+            // or I/O error cannot leave old flags behind a committed deletion.
+            // Re-qualification uses only the remaining saved records.
+            do { try railPassportLedger.erase() } catch { return false }
+        }
         guard sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK else { return false }
         committed = true
+        if railPassportEvidencePending || railPassportErasePending {
+            railPassportEvidencePending = false
+            railPassportErasePending = false
+            railPassportRevision &+= 1
+        }
         if scheduleCloudSync && !isSampleWallet && !isApplyingCloudSync {
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: localDataUpdatedAtKey)
             scheduleAutomaticiCloudBackup()
