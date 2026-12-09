@@ -11,7 +11,8 @@ enum RailPassportCopy {
 struct RailPassportView: View {
     static var isAvailable: Bool {
         #if targetEnvironment(simulator)
-        UIDevice.current.userInterfaceIdiom == .phone
+        // The simulated model, not device geometry (see test_duo_state_contract).
+        ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"]?.hasPrefix("iPhone") == true
         #else
         false
         #endif
