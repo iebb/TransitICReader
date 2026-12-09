@@ -842,6 +842,7 @@ private struct RideMapRepresentable: UIViewRepresentable {
 
     func updateUIView(_ mapView: MKMapView, context: Context) {
         let coordinator = context.coordinator
+        let previousHighlightedRouteID = coordinator.highlightedRouteID
         coordinator.highlightedRouteID = highlightedRouteID
         coordinator.routeColors = Dictionary(uniqueKeysWithValues: routes.map { ($0.id, UIColor($0.color)) })
         coordinator.mapView = mapView
@@ -879,16 +880,12 @@ private struct RideMapRepresentable: UIViewRepresentable {
         }
         if !newOverlays.isEmpty { mapView.addOverlays(newOverlays) }
 
-        // Update highlight rendering on existing polylines
-        for overlay in mapView.overlays {
-            guard let polyline = overlay as? MKPolyline else { continue }
-            if let renderer = mapView.renderer(for: polyline) as? MKPolylineRenderer {
-                let routeID = polyline.title ?? ""
-                let style = Coordinator.routeStyle(routeID: routeID, highlightedRouteID: highlightedRouteID)
-                renderer.lineWidth = style.width
-                renderer.alpha = style.alpha
-                renderer.setNeedsDisplay()
-            }
+        // New renderers take their style in rendererFor. Existing ones change
+        // only when the highlighted route does: invalidating every renderer on
+        // every update re-rendered all routes per frame while panning, stalled
+        // the main thread and ran MapKit out of Metal buffers.
+        if previousHighlightedRouteID != highlightedRouteID {
+            Coordinator.restyleRoutes(on: mapView, from: previousHighlightedRouteID, to: highlightedRouteID)
         }
 
         if coordinator.needsInitialViewport {
@@ -968,6 +965,21 @@ private struct RideMapRepresentable: UIViewRepresentable {
         static func routeStyle(routeID: String, highlightedRouteID: RideMapRoute.ID?) -> (width: CGFloat, alpha: CGFloat) {
             guard let highlightedRouteID else { return (3.5, 0.85) }
             return routeID == highlightedRouteID ? (6, 1.0) : (2.5, 0.3)
+        }
+
+        /// Restyles only the routes whose style differs between the two highlights.
+        static func restyleRoutes(on mapView: MKMapView, from previous: RideMapRoute.ID?, to current: RideMapRoute.ID?) {
+            for overlay in mapView.overlays {
+                guard let polyline = overlay as? MKPolyline,
+                      let renderer = mapView.renderer(for: polyline) as? MKPolylineRenderer else { continue }
+                let routeID = polyline.title ?? ""
+                let old = routeStyle(routeID: routeID, highlightedRouteID: previous)
+                let new = routeStyle(routeID: routeID, highlightedRouteID: current)
+                guard old != new else { continue }
+                renderer.lineWidth = new.width
+                renderer.alpha = new.alpha
+                renderer.setNeedsDisplay()
+            }
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
