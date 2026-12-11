@@ -391,10 +391,19 @@ Travel records are 48 bytes or longer:
 | Terminal | `1..8` | Terminal identifier. |
 | Subtype | `9` | Ride subtype. |
 | Station ID | `10..16` | Operator station code. |
-| Amount | `17..20` | Big-endian cents. |
+| Amount | `17..20` | Big-endian cents; see the little-endian fallback below. |
 | Balance | `21..24` | Big-endian cents. |
 | Date/time | `25..31` | BCD date and time. |
 | City ID | `32..33` | T-Union city code. |
+
+Some terminals (Dongguan buses, city `6020`) write the travel fare
+little-endian, so `C8000000` is ¥2.00. A big-endian fare up to ¥10,000
+(1,000,000 fen) is used as read. Above that, the byte-reversed fare is used
+when it is 1 to 100,000 fen (¥1,000). If the balance after the latest earlier
+travel record is known and differs from this record's balance, the reversed
+fare must also equal the drop. Any other fare is unknown and shown without an
+amount. The limits are `TUnionTravelFare.limits` on iOS and
+`TUnionTravelRecord.FARE_LIMITS` on Android. PBOC records are not affected.
 
 Station source data lives in `build/stations/tunion_stations.sqlite`; iOS uses
 the synchronized `TUnionLineStations.json` prefix registry and the unified

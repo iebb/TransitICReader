@@ -421,6 +421,8 @@ enum TransitApplicationHistory {
         guard trip.app.isTUnion, purchase.record.isPurchase,
               purchase.app.isCityUnion || purchase.app.isTUnion,
               let date = purchase.transaction.date, date == trip.transaction.date,
+              // A travel fare that could not be decoded is not evidence of a match.
+              purchase.transaction.amountKnown, trip.transaction.amountKnown,
               purchase.transaction.amount == trip.transaction.amount,
               purchase.transaction.currencyCode == trip.transaction.currencyCode else { return false }
         // SFI 18 payment terminals and SFI 1E gates can use different namespaces

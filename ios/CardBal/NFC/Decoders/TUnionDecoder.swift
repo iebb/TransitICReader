@@ -736,14 +736,15 @@ struct TUnionDecoder: TransitCardDecoder {
         )
     }
 
-    static func decodeTravelRecord(data: Data, index: Int) -> TransitTransaction? {
+    /// `context` holds the card's other travel records; see `TUnionTravelFare`.
+    static func decodeTravelRecord(data: Data, index: Int, context: [Data] = []) -> TransitTransaction? {
         guard data.count >= 48 else { return nil }
 
         let typeByte = data[0]
         let terminalID = data.subdata(in: 1..<9).hexString.uppercased()
         let subType = data[9]
         let stationID = data.subdata(in: 10..<17).hexString.uppercased()
-        let amountVal = UInt32(bigEndian: data.subdata(in: 17..<21).withUnsafeBytes { $0.load(as: UInt32.self) })
+        let fareFen = TUnionTravelFare.fen(data, context: context)
         let balanceVal = UInt32(bigEndian: data.subdata(in: 21..<25).withUnsafeBytes { $0.load(as: UInt32.self) })
         let dateBCD = data.subdata(in: 25..<32).hexString
         let cityID = data.subdata(in: 32..<34).hexString.uppercased()
@@ -756,12 +757,12 @@ struct TUnionDecoder: TransitCardDecoder {
         let unresolvedCode = cityID == "5840" ? "TU:5840:1E:\(terminalID)" : cityID + stationID
         let resolvedStationKey = station?.stationKey ?? (station == nil ? unresolvedCode : nil)
         let location = "\(locationPrefix) • \(stationLabel)"
-        let amount = Decimal(Int(amountVal)) / 100
+        let amount = Decimal(Int(fareFen ?? 0)) / 100
         let balance = Decimal(Int(balanceVal)) / 100
 
         let kind = decodeTravelType(typeByte: typeByte, subType: subType)
 
-        return TransitTransaction(
+        var transaction = TransitTransaction(
             date: date,
             time: formatBCDTime(String(dateBCD.suffix(6))),
             amount: kind.isCredit ? amount : -amount,
@@ -777,6 +778,8 @@ struct TUnionDecoder: TransitCardDecoder {
             rawData: data.hexString.uppercased(),
             recordNumber: index + 1
         )
+        transaction.amountKnown = fareFen != nil
+        return transaction
     }
 
     private static func readRecord(iso: ISO7816Card, recordNumber: UInt8, p2: UInt8) async -> Data? {
@@ -1243,5 +1246,75 @@ struct TUnionCityDatabase {
         }
 
         return nil
+    }
+}
+
+/// Bytes 17–20 of a T-Union travel record (SFI 0x1E, 48 bytes) are the fare in fen,
+/// big-endian like the balance in bytes 21–24. Some terminals (Dongguan buses) write
+/// the fare little-endian: C8000000 is ¥2.00, not ¥33,554,432.00. Only these travel
+/// records are corrected; PBOC records (SFI 0x18) are unchanged.
+/// Matches Android `TUnionTravelRecord` (TUnionTravelRecord.kt).
+enum TUnionTravelFare {
+    struct Limits {
+        /// A big-endian fare above this cannot be one transit fare.
+        let impossibleAboveFen: UInt32
+        /// Its byte-reversed value is used only when it is within 1...this.
+        let reversedMaxFen: UInt32
+    }
+
+    /// ¥10,000 and ¥1,000. Keep identical to Android `TUnionTravelRecord.FARE_LIMITS`.
+    static let limits = Limits(impossibleAboveFen: 1_000_000, reversedMaxFen: 100_000)
+
+    /// The fare in fen, or nil when it is unknown. `balanceBeforeFen` is the balance after
+    /// the previous travel record; when it differs from this record's balance, a reversed
+    /// fare must equal the drop.
+    static func fen(_ data: Data, balanceBeforeFen: UInt32?) -> UInt32? {
+        fen(data) { balanceBeforeFen }
+    }
+
+    /// The fare in fen using the other travel records of the same card as context.
+    static func fen(_ data: Data, context: [Data]) -> UInt32? {
+        fen(data) { balanceBeforeFen(of: data, in: context) }
+    }
+
+    private static func fen(_ data: Data, balanceBefore: () -> UInt32?) -> UInt32? {
+        guard data.count >= 25 else { return nil }
+        let bigEndian = uint32(data, at: 17)
+        if bigEndian <= limits.impossibleAboveFen { return bigEndian }
+        let reversed = uint32(data, at: 17, littleEndian: true)
+        guard reversed >= 1, reversed <= limits.reversedMaxFen else { return nil }
+        guard let before = balanceBefore() else { return reversed }
+        let after = uint32(data, at: 21)
+        if before == after { return reversed }
+        return Int64(before) - Int64(after) == Int64(reversed) ? reversed : nil
+    }
+
+    /// The balance after the latest travel record dated strictly before `record`, or nil
+    /// when there is none or records at that time disagree. Records at the same time are not used.
+    static func balanceBeforeFen(of record: Data, in context: [Data]) -> UInt32? {
+        guard let time = timestamp(record) else { return nil }
+        var latest: String?
+        var balances = Set<UInt32>()
+        for other in context where other.count >= 48 {
+            guard let at = timestamp(other), at < time else { continue }
+            if latest == nil || at > latest! {
+                latest = at
+                balances = []
+            }
+            if at == latest { balances.insert(uint32(other, at: 21)) }
+        }
+        return balances.count == 1 ? balances.first : nil
+    }
+
+    /// yyyyMMddHHmmss from the BCD timestamp in bytes 25–31, or nil when it is not BCD.
+    private static func timestamp(_ data: Data) -> String? {
+        guard data.count >= 32 else { return nil }
+        let text = Array(data)[25..<32].map { String(format: "%02X", $0) }.joined()
+        return text.allSatisfy({ $0 >= "0" && $0 <= "9" }) && text.contains(where: { $0 != "0" }) ? text : nil
+    }
+
+    private static func uint32(_ data: Data, at offset: Int, littleEndian: Bool = false) -> UInt32 {
+        let bytes = Array(data)[offset..<(offset + 4)]
+        return (littleEndian ? Array(bytes.reversed()) : Array(bytes)).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
     }
 }

@@ -52,11 +52,14 @@ class TransactionDecoder(context: Context) {
             })
         }
         val records = mergeCardHistory(card.cardFamily, emptyList(), card.rawTransactions)
+        // Decoded at most once per call, and only if a T-Union travel fare needs its neighbours.
+        val regularBytes = lazy(LazyThreadSafetyMode.NONE) { records.map { it.hexToBytes() } }
+        val transitBytes = lazy(LazyThreadSafetyMode.NONE) { card.rawTransitHistory.map { it.hexToBytes() } }
         val regular = records.mapIndexedNotNull { index, raw ->
-            decode(raw, card, records, index, RawHistoryKind.Transactions, relatedContext = emptyList(), auxiliary = application?.records.orEmpty())
+            decode(raw, card, records, index, RawHistoryKind.Transactions, relatedContext = emptyList(), auxiliary = application?.records.orEmpty(), contextBytes = regularBytes)
         }
         val transit = card.rawTransitHistory.mapIndexedNotNull { index, raw ->
-            decode(raw, card, card.rawTransitHistory, index, RawHistoryKind.Transit, relatedContext = card.rawTransactions, auxiliary = application?.records.orEmpty())
+            decode(raw, card, card.rawTransitHistory, index, RawHistoryKind.Transit, relatedContext = card.rawTransactions, auxiliary = application?.records.orEmpty(), contextBytes = transitBytes)
         }
         return ChineseHistoryMerge.reconcile(regular + transit).sortedWith(
             compareByDescending<TransitTransaction> { it.date?.toEpochMilliseconds() ?: Long.MIN_VALUE }
@@ -284,6 +287,7 @@ class TransactionDecoder(context: Context) {
         kind: RawHistoryKind,
         relatedContext: List<String>,
         auxiliary: List<TransitApplicationRecord> = emptyList(),
+        contextBytes: Lazy<List<ByteArray>> = lazy(LazyThreadSafetyMode.NONE) { context.map { it.hexToBytes() } },
     ): TransitTransaction? {
         val data = raw.hexToBytes()
         if (data.isEmpty() || data.all { it == 0.toByte() }) return null
@@ -335,7 +339,7 @@ class TransactionDecoder(context: Context) {
                     location=cityName?.let { "$it • $place" } ?: place,entryStation=station?.name.takeIf{direction==true},exitStation=station?.name.takeIf{direction==false},
                     entryStationCode=station?.key.takeIf{direction==true},exitStationCode=station?.key.takeIf{direction==false})
             }
-            card.technology == "ISO7816" && ("union" in family || "china" in family) -> decodeTUnion(data, raw, index, kind)
+            card.technology == "ISO7816" && ("union" in family || "china" in family) -> decodeTUnion(data, raw, index, kind, contextBytes)
             card.technology == "ISO7816" && (family.contains("t-money") || family.contains("cashbee") || family.contains("ezl") || family=="u-money" || family=="namane" || family=="climate card") -> {
                 val mode=if(data.size==52) JapaneseCardFormats.uint(data,9,2).toInt() else null
                 val location=if(data.size==52) data.copyOfRange(5,11).joinToString(""){"%02X".format(it)} else null
@@ -502,9 +506,9 @@ class TransactionDecoder(context: Context) {
         )
     }
 
-    private fun decodeTUnion(data: ByteArray, raw: String, index: Int, kind: RawHistoryKind): TransitTransaction? {
+    private fun decodeTUnion(data: ByteArray, raw: String, index: Int, kind: RawHistoryKind, context: Lazy<List<ByteArray>>): TransitTransaction? {
         return if (kind == RawHistoryKind.Transit || data.size >= 48) {
-            decodeTUnionTravel(data, raw, index)
+            decodeTUnionTravel(data, raw, index, context)
         } else {
             decodeTUnionPboc(data, raw, index)
         }
@@ -532,37 +536,8 @@ class TransactionDecoder(context: Context) {
         )
     }
 
-    private fun decodeTUnionTravel(data: ByteArray, raw: String, index: Int): TransitTransaction? {
-        if (data.size < 48) return null
-        val typeByte = data[0].toInt() and 0xff
-        val subType = data[9].toInt() and 0xff
-        val stationId = data.copyOfRange(10, 17).joinToString("") { "%02X".format(it) }
-        val amount = JapaneseCardFormats.uint(data,17,4)
-        val balance = JapaneseCardFormats.uint(data,21,4)
-        val cityId = data.copyOfRange(32, 34).joinToString("") { "%02X".format(it) }
-        val terminalId = data.copyOfRange(1,9).joinToString("") { "%02X".format(it) }
-        val station = stationDb.tUnionTravel(cityId, stationId, terminalId)
-        val travelType = tUnionTravelType(typeByte, subType)
-        val stationLabel = station?.name ?: if(cityId=="5840") "Terminal $terminalId" else "Station $stationId"
-        val unresolvedCode = if(cityId=="5840") "TU:5840:1E:$terminalId" else cityId+stationId
-        return TransitTransaction(
-            date = bcdDateTime(data, dateStart = 25, timeStart = 29, zoneId = "Asia/Shanghai"),
-            time = bcdTime(data, 29),
-            amount = amount,
-            terminalID = terminalId,
-            recordNumber = index + 1,
-            type = travelType.label,
-            category = travelType.category,
-            balanceAfter = balance,
-            location = "${stationDb.tUnionCityName(cityId) ?: "City $cityId"} • $stationLabel",
-            entryStation = if (travelType.isEntry) stationLabel else null,
-            exitStation = if (travelType.isExit) stationLabel else null,
-            entryStationCode = if (travelType.isEntry) station?.key ?: (if(station==null) unresolvedCode else null) else null,
-            exitStationCode = if (travelType.isExit) station?.key ?: (if(station==null) unresolvedCode else null) else null,
-            currencyCode = "CNY", fractionDigits = 2, issuerTimeZone = "Asia/Shanghai",
-            rawData = raw,
-        )
-    }
+    private fun decodeTUnionTravel(data: ByteArray, raw: String, index: Int, context: Lazy<List<ByteArray>>): TransitTransaction? =
+        TUnionTravelRecord.decode(data, raw, index, { context.value }, stationDb::tUnionCityName, stationDb::tUnionTravel)
 
     private fun packedJapaneseDate(rawDate: Int, hour: Int? = null, minute: Int? = null): Instant? {
         val year = 2000 + ((rawDate shr 9) and 0x7f)
@@ -619,30 +594,12 @@ class TransactionDecoder(context: Context) {
         return distance to InferredTransitStation(fullCode, station)
     }
 
-    private fun bcd(byte: Byte): Int {
-        val value = byte.toInt() and 0xff
-        val high = (value shr 4) and 0x0f
-        val low = value and 0x0f
-        return if (high <= 9 && low <= 9) high * 10 + low else -1
-    }
-
-    private fun bcdTime(data: ByteArray, start: Int): String? {
-        if (data.size < start + 3) return null
-        val hour = bcd(data[start])
-        val minute = bcd(data[start + 1])
-        val second = bcd(data[start + 2])
-        if (hour !in 0..23 || minute !in 0..59 || second !in 0..59) return null
-        return "%02d:%02d".format(hour, minute)
-    }
-
     private fun bcdDateTime(data: ByteArray, dateStart: Int, timeStart: Int, zoneId: String): Instant? =
         ChineseHistoryMerge.timestamp(data,dateStart,timeStart,zoneId)
 
     private data class TUnionType(
         val label: String,
         val category: TransactionCategory,
-        val isEntry: Boolean = false,
-        val isExit: Boolean = false,
     )
 
     private fun tUnionPbocType(type: Int): TUnionType = when (type) {
@@ -652,24 +609,6 @@ class TransactionDecoder(context: Context) {
         0x04 -> TUnionType("Adjustment", TransactionCategory.adjustment)
         0x05 -> TUnionType("Cash Withdrawal", TransactionCategory.refund)
         else -> TUnionType("Transaction %02X".format(type), TransactionCategory.unknown)
-    }
-
-    private fun tUnionTravelType(type: Int, subType: Int): TUnionType = when (type) {
-        0x03 -> TUnionType(
-            label = if (subType == 0x02) "Bus Boarding" else "Entry",
-            category = if (subType == 0x02) TransactionCategory.busOn else TransactionCategory.trainOn,
-            isEntry = true,
-        )
-        0x04 -> TUnionType(
-            label = if (subType == 0x02) "Bus Exit" else "Exit",
-            category = if (subType == 0x02) TransactionCategory.busOff else TransactionCategory.trainOff,
-            isExit = true,
-        )
-        0x02, 0x06 -> TUnionType(
-            label = if (subType == 0x02) "Bus Trip" else "Transit Trip",
-            category = if (subType == 0x02) TransactionCategory.bus else TransactionCategory.train,
-        )
-        else -> TUnionType("Travel %02X".format(type), TransactionCategory.unknown)
     }
 
     private fun explainWaon(data: ByteArray): RawRecordExplanation? {
@@ -854,4 +793,20 @@ class TransactionDecoder(context: Context) {
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: data.hex()
 
     private fun ByteArray.hex(): String = joinToString("") { "%02X".format(it) }
+}
+
+internal fun bcd(byte: Byte): Int {
+    val value = byte.toInt() and 0xff
+    val high = (value shr 4) and 0x0f
+    val low = value and 0x0f
+    return if (high <= 9 && low <= 9) high * 10 + low else -1
+}
+
+internal fun bcdTime(data: ByteArray, start: Int): String? {
+    if (data.size < start + 3) return null
+    val hour = bcd(data[start])
+    val minute = bcd(data[start + 1])
+    val second = bcd(data[start + 2])
+    if (hour !in 0..23 || minute !in 0..59 || second !in 0..59) return null
+    return "%02d:%02d".format(hour, minute)
 }

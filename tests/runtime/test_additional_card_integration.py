@@ -40,7 +40,7 @@ enum ClipperUltralightDecoder { static func decodeTransaction(_ data: Data) -> T
 enum CharlieCardDecoder { static func decodeTransaction(_ data: Data) -> TransitTransaction? { fatalError("CharlieCard fallback used") } }
 enum MacauPassDecoder { static func decodeTransaction(_ data: Data) -> TransitTransaction? { fatalError("Macau fallback used") } }
 enum TUnionDecoder {
- static func decodeTravelRecord(data: Data, index: Int) -> TransitTransaction? { fatalError("China fallback used") }
+ static func decodeTravelRecord(data: Data, index: Int, context: [Data] = []) -> TransitTransaction? { fatalError("China fallback used") }
  static func decodePBOC(data: Data, index: Int, resolveTUnionTerminals: Bool) -> TransitTransaction? { fatalError("China fallback used") }
 }
 enum KSX6924Decoder {

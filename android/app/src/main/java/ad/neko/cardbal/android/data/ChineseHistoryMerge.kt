@@ -25,7 +25,8 @@ internal object ChineseHistoryMerge {
     fun reconcile(input:List<TransitTransaction>):List<TransitTransaction> {
         val purchases=input.filter(::purchase)
         val trips=input.filter{it.currencyCode=="CNY" && (it.rawData?.hexToBytes()?.size ?: 0)>=48}
-        fun match(p:TransitTransaction,t:TransitTransaction):Boolean = p.date!=null && p.date==t.date && amount(p)==amount(t) &&
+        // A travel fare that could not be decoded (amountKnown=false) is not evidence of a match.
+        fun match(p:TransitTransaction,t:TransitTransaction):Boolean = p.date!=null && p.date==t.date && p.amountKnown && t.amountKnown && amount(p)==amount(t) &&
             (p.sourceApplicationID==t.sourceApplicationID || p.terminalID?.let{it.length==12 && it.any{c->c!='0'} && t.terminalID=="0000"+it}==true)
         val used=mutableSetOf<TransitTransaction>();val enriched=mutableMapOf<TransitTransaction,TransitTransaction>()
         for(p in purchases) {

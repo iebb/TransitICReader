@@ -13,17 +13,31 @@ from pathlib import Path
 from tools.paths import ROOT
 
 
-@unittest.skipUnless(shutil.which("swiftc"), "Requires the Swift toolchain")
-class TUnionStationRuntimeTests(unittest.TestCase):
-    def test_exact_terminal_fallbacks_and_station_prefix_precedence(self):
-        source = (ROOT / "ios/CardBal/NFC/Decoders/TUnionDecoder.swift").read_text()
-        catalog = source[source.index("enum CityUnionStationDatabase {"):].replace("Bundle.main.url(", "resourceURL(")
-        methods = []
-        for name in ("decodePBOC", "decodeTravelRecord", "decodePBOCType", "decodeTravelType", "formatBCDTime"):
-            match = re.search(r"^    (?:private )?static func " + name + r"\(.*?^    }", source, re.M | re.S)
-            self.assertIsNotNone(match, name)
-            methods.append(match.group())
-        adapters = r'''
+def production_decoder_source():
+    """The production record decoders, station catalogs and travel fare rule, with test adapters."""
+    source = (ROOT / "ios/CardBal/NFC/Decoders/TUnionDecoder.swift").read_text()
+    # From the catalogs to the end of the file, including TUnionTravelFare.
+    catalog = source[source.index("enum CityUnionStationDatabase {"):].replace("Bundle.main.url(", "resourceURL(")
+    methods = []
+    for name in ("decodePBOC", "decodeTravelRecord", "decodePBOCType", "decodeTravelType", "formatBCDTime"):
+        match = re.search(r"^    (?:private )?static func " + name + r"\(.*?^    }", source, re.M | re.S)
+        assert match is not None, name
+        methods.append(match.group())
+    return ADAPTERS + catalog + "\nstruct TUnionDecoder {\n" + "\n".join(methods) + "\n}\n"
+
+
+def run_swift(test, directory, main):
+    swift = directory / "main.swift"
+    swift.write_text(production_decoder_source() + main)
+    binary = directory / "test-runtime"
+    build = subprocess.run(["swiftc", str(swift), "-o", str(binary)], capture_output=True, text=True)
+    test.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+    result = subprocess.run([str(binary), str(directory)], capture_output=True, text=True)
+    test.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    test.assertIn("PASS:", result.stdout)
+
+
+ADAPTERS = r'''
 import Foundation
 import SQLite3
 func resourceURL(forResource name: String, withExtension ext: String) -> URL? {
@@ -50,6 +64,7 @@ struct TransitTransaction {
     var exitStationCode: String? = nil
     let rawData: String
     let recordNumber: Int
+    var amountKnown: Bool = true
 }
 extension Data {
     var hexString: String { map { String(format: "%02X", $0) }.joined() }
@@ -60,6 +75,11 @@ extension Data {
     }
 }
 '''
+
+
+@unittest.skipUnless(shutil.which("swiftc"), "Requires the Swift toolchain")
+class TUnionStationRuntimeTests(unittest.TestCase):
+    def test_exact_terminal_fallbacks_and_station_prefix_precedence(self):
         main = r'''
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     precondition(condition(), message)
@@ -145,14 +165,81 @@ print("PASS: production T-Union station and terminal decoding")
                     ("310001028402", "七堡", "1号线", "", "331000010006"),
                     ("010000163423", "天河客运站", "3号线", "", "581000030010"),
                 ])
-            swift = directory / "main.swift"
-            swift.write_text(adapters + catalog + "\nstruct TUnionDecoder {\n" + "\n".join(methods) + "\n}\n" + main)
-            binary = directory / "test-runtime"
-            build = subprocess.run(["swiftc", str(swift), "-o", str(binary)], capture_output=True, text=True)
-            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
-            result = subprocess.run([str(binary), temporary], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("PASS:", result.stdout)
+            run_swift(self, directory, main)
+
+    def test_little_endian_travel_fares(self):
+        """Same vectors as Android TUnionTravelRecordTest."""
+        main = r'''
+func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+    precondition(condition(), message)
+}
+// A Dongguan bus trip whose terminal wrote the fare C8000000 little-endian (¥2.00); balance 00001388 is ¥50.00.
+let dongguan = Data(hex: "06000041310086165202210501016020" + "09C80000000000138820261205174521" + "602011616020FFFFFFFF008449000100")
+func record(fare: String? = nil, balance: String? = nil, time: String? = nil, type: UInt8? = nil) -> Data {
+    var data = dongguan
+    if let fare { data.replaceSubrange(17..<21, with: Data(hex: fare)) }
+    if let balance { data.replaceSubrange(21..<25, with: Data(hex: balance)) }
+    if let time { data.replaceSubrange(25..<32, with: Data(hex: time)) }
+    if let type { data[0] = type }
+    return data
+}
+func decode(_ data: Data, _ context: [Data] = []) -> TransitTransaction {
+    TUnionDecoder.decodeTravelRecord(data: data, index: 0, context: context)!
+}
+// The 14:22 bus exit before the trip and the next day's entry, both at ¥50.00.
+let neighbours = [record(fare: "00000000", time: "20261205142200", type: 0x04),
+                  record(fare: "00000000", time: "20261206140200", type: 0x03)]
+
+// (a) The reported record.
+for context in [[], neighbours, neighbours + [record()]] {
+    let trip = decode(record(), context)
+    check(trip.amountKnown && trip.amount == Decimal(string: "-2"), "Dongguan little-endian fare")
+    check(trip.balanceAfter == 50, "Dongguan balance")
+    check(trip.type == "Bus Trip" && trip.category == .bus, "Dongguan trip type")
+    check(trip.location == "东莞市 • Station 21050101602009", "Dongguan city: \(trip.location ?? "nil")")
+}
+
+// (b) Normal big-endian fares are unchanged, up to ¥10,000, even when the balance does not match.
+check(decode(record(fare: "000000C8")).amount == Decimal(string: "-2"), "Big-endian fare changed")
+check(decode(record(fare: "00000000")).amountKnown && decode(record(fare: "00000000")).amount == 0, "Free trip became unknown")
+check(decode(record(fare: "000F4240")).amount == -10_000, "¥10,000 big-endian fare changed")
+let unrelated = record(fare: "00000000", balance: "00002710", time: "20261205142200")
+check(decode(record(fare: "000000C8"), [unrelated]).amountKnown && decode(record(fare: "000000C8"), [unrelated]).amount == Decimal(string: "-2"),
+      "Balance check applied to a big-endian fare")
+
+// (c) An impossible fare without a plausible reversal is unknown; the balance is kept.
+for fare in ["FFFFFFFF", "000F4241", "A1860100"] {
+    let trip = decode(record(fare: fare))
+    check(!trip.amountKnown && trip.amount == 0 && trip.balanceAfter == 50, "Impossible fare \(fare) shown")
+}
+check(TUnionTravelFare.fen(record(fare: "FFFFFFFF"), balanceBeforeFen: nil) == nil, "FFFFFFFF accepted")
+check(TUnionTravelFare.fen(record(fare: "A0860100"), balanceBeforeFen: nil) == 100_000, "¥1,000 reversed fare rejected")
+
+// (d) When the balance changed, the reversed fare must equal the drop.
+let matching = record(fare: "00000000", balance: "00001450", time: "20261205142200")
+let mismatching = record(fare: "00000000", balance: "0000157C", time: "20261205142200")
+check(TUnionTravelFare.balanceBeforeFen(of: record(), in: [matching]) == 5200, "Balance before")
+check(decode(record(), [matching]).amountKnown && decode(record(), [matching]).amount == Decimal(string: "-2"), "Matching drop rejected")
+check(!decode(record(), [mismatching]).amountKnown && decode(record(), [mismatching]).amount == 0, "Mismatching drop accepted")
+// Only the latest earlier record counts; later and same-time records are ignored.
+let older = record(fare: "00000000", balance: "0000157C", time: "20261204080000")
+let later = record(fare: "00000000", balance: "0000157C", time: "20261206140200")
+check(decode(record(), [older, matching, later, record(balance: "0000157C")]).amount == Decimal(string: "-2"), "Wrong previous record")
+// Disagreeing records at the latest earlier time leave the balance before unknown: rule 2 alone decides.
+check(TUnionTravelFare.balanceBeforeFen(of: record(), in: [matching, mismatching]) == nil, "Ambiguous balance before")
+check(decode(record(), [matching, mismatching]).amount == Decimal(string: "-2"), "Ambiguous context")
+check(TUnionTravelFare.fen(record(), balanceBeforeFen: 5500) == nil, "Mismatch")
+check(TUnionTravelFare.fen(record(), balanceBeforeFen: 5200) == 200, "Match")
+check(TUnionTravelFare.fen(record(), balanceBeforeFen: 5000) == 200, "Unchanged balance")
+check(TUnionTravelFare.limits.impossibleAboveFen == 1_000_000 && TUnionTravelFare.limits.reversedMaxFen == 100_000, "Limits differ from Android")
+print("PASS: T-Union little-endian travel fares")
+'''
+        with tempfile.TemporaryDirectory(prefix="cardbal-tunion-fare-") as temporary:
+            directory = Path(temporary)
+            # The shipped city names, so Dongguan (6020) is checked against the app's data.
+            shutil.copy(ROOT / "ios/CardBal/Resources/TUnionCityCodes.json", directory / "TUnionCityCodes.json")
+            (directory / "TUnionLineStations.json").write_text("{}")
+            run_swift(self, directory, main)
 
 
 if __name__ == "__main__":

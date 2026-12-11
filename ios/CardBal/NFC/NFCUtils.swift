@@ -336,7 +336,7 @@ struct TransactionDecoderRegistry {
             if family.localizedCaseInsensitiveContains("City Union"), data.count == 23 {
                 return CityUnionDecoder.decodeTransitRecord(data: data, index: index)
             } else if brand == .tUnion && data.count >= 48 {
-                return TUnionDecoder.decodeTravelRecord(data: data, index: index)
+                return TUnionDecoder.decodeTravelRecord(data: data, index: index, context: contextData)
             } else if data.count == 52 {
                 return KSX6924Decoder.parseTransitHistory(data, sfi: 3, recordIndex: index + 1, brand: brand, logger: os.Logger(subsystem: "ad.neko.cardbal", category: "KSX6924"))
             } else if data.count == 23 {
@@ -1071,7 +1071,7 @@ struct TUnionRawBreakdownView: View {
                 DetailRawRow(title: "Terminal ID", value: details.terminalID, hex: data.subdata(in: 1..<9).hexString, color: .cyan)
                 DetailRawRow(title: "Sub Type", value: String(format: "0x%02X", details.subType), hex: data.subdata(in: 9..<10).hexString, color: .purple)
                 DetailRawRow(title: "Station", value: details.stationDisplay, hex: data.subdata(in: 10..<17).hexString, color: .green)
-                DetailRawRow(title: "Amount", value: details.signedAmountText, hex: data.subdata(in: 17..<21).hexString, color: .orange)
+                DetailRawRow(title: "Amount", value: details.signedAmountText(decoded: tx, raw: data), hex: data.subdata(in: 17..<21).hexString, color: .orange)
                 DetailRawRow(title: "Balance After", value: details.balanceText, hex: data.subdata(in: 21..<25).hexString, color: .mint)
                 DetailRawRow(title: "Timestamp", value: details.dateTimeText, hex: data.subdata(in: 25..<32).hexString, color: .brown)
                 DetailRawRow(title: "City", value: details.cityDisplay, hex: data.subdata(in: 32..<34).hexString, color: .teal)
@@ -1500,7 +1500,8 @@ private struct TUnionTravelRecordDetails {
     let subType: UInt8
     let stationID: String
     let stationName: String?
-    let amountCents: Int
+    /// nil when the fare is unknown (see `TUnionTravelFare`).
+    let amountCents: Int?
     let balanceCents: Int
     let dateTimeText: String
     let cityID: String
@@ -1513,7 +1514,7 @@ private struct TUnionTravelRecordDetails {
         terminalID = data.subdata(in: 1..<9).hexString.uppercased()
         subType = data[9]
         stationID = data.subdata(in: 10..<17).hexString.uppercased()
-        amountCents = Int(UInt32(bigEndian: data.subdata(in: 17..<21).withUnsafeBytes { $0.load(as: UInt32.self) }))
+        amountCents = TUnionTravelFare.fen(data, balanceBeforeFen: nil).map(Int.init)
         balanceCents = Int(UInt32(bigEndian: data.subdata(in: 21..<25).withUnsafeBytes { $0.load(as: UInt32.self) }))
         let dateBCD = data.subdata(in: 25..<32).hexString.uppercased()
         dateTimeText = "\(dateBCD.prefix(4))-\(dateBCD.dropFirst(4).prefix(2))-\(dateBCD.dropFirst(6).prefix(2)) \(dateBCD.dropFirst(8).prefix(2)):\(dateBCD.dropFirst(10).prefix(2)):\(dateBCD.suffix(2))"
@@ -1541,8 +1542,15 @@ private struct TUnionTravelRecordDetails {
         cityName.map { "\($0) (\(cityID))" } ?? cityID
     }
 
-    var signedAmountText: String {
-        "-" + formatCurrency(amount: Decimal(amountCents) / 100, code: "CNY", fractionDigits: 2)
+    /// The decoded row also compared the previous record's balance, so prefer it for the same record.
+    func signedAmountText(decoded tx: TransitTransaction, raw: Data) -> String {
+        let fare: Decimal?
+        if let decodedRaw = tx.rawData, Data(hexString: decodedRaw) == raw {
+            fare = tx.amountKnown ? abs(tx.amount) : nil
+        } else {
+            fare = amountCents.map { Decimal($0) / 100 }
+        }
+        return fare.map { "-" + formatCurrency(amount: $0, code: "CNY", fractionDigits: 2) } ?? "Unknown"
     }
 
     var balanceText: String {
