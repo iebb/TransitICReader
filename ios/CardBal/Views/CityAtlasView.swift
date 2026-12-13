@@ -37,11 +37,6 @@ private struct CityAtlasView: View {
     @State private var loadError: String?
     @State private var reloadToken = UUID()
 
-    @State private var showsPassport = false
-    @AccessibilityFocusState private var passportEntryFocused: Bool
-
-    private var canShowPassport: Bool { RailPassportView.isAvailable }
-
     private var availableCountries: Set<CityAtlasCountry> {
         CityAtlasCountry.available(cards: store.cards)
     }
@@ -148,8 +143,7 @@ private struct CityAtlasView: View {
             // One full-bleed map at a fixed tree position, flat or folded; an active
             // fold moves only the small control group in front of it.
             ZStack {
-                atlasMap(usesSidePanel: usesSidePanel || (canShowPassport && controlFrames["panel"] != nil),
-                         viewportSize: viewport.size)
+                atlasMap(usesSidePanel: usesSidePanel, viewportSize: viewport.size)
                 atlasControls(usesSidePanel: usesSidePanel, panelWidth: panelWidth)
             }
             .background(Color(red: 0.015, green: 0.035, blue: 0.07).ignoresSafeArea())
@@ -157,8 +151,7 @@ private struct CityAtlasView: View {
             .onPreferenceChange(AtlasControlSizeKey.self) { controlSizes = $0 }
             .onPreferenceChange(AtlasControlFrameKey.self) { controlFrames = $0 }
         }
-        .environment(\.colorScheme, .dark)
-        .preferredColorScheme(canShowPassport ? nil : .dark)
+        .preferredColorScheme(.dark)
         .task(id: cityDataRevision) {
             await reload()
         }
@@ -166,10 +159,6 @@ private struct CityAtlasView: View {
             CityAtlasDetailSheet(visit: visit)
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
-                .preferredColorScheme(.dark)
-        }
-        .sheet(isPresented: $showsPassport, onDismiss: { passportEntryFocused = true }) {
-            RailPassportView(store: store.railPassport)
         }
     }
 
@@ -272,19 +261,6 @@ private struct CityAtlasView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.panelAlignment)
                     .padding(12)
                     .padding(.bottom, 24) // Keep MapKit attribution below a tall, scrolling panel.
-            } else if canShowPassport,
-                      placement.panelMaxHeight != nil || controlsViewport.size.height < 300 {
-                // Keep the entry reachable in short windows or on one side of a
-                // tabletop division, even when the compact header wraps at AX sizes.
-                let width = min(controlsViewport.size.width - 24,
-                                placement.compactMaxWidth ?? .infinity)
-                let height = min(placement.panelMaxHeight ?? .infinity,
-                                 max(0, controlsViewport.size.height - placement.panelTopOffset - 48))
-                sidePanel(localPanelWidth: max(0, width))
-                    .frame(maxHeight: height)
-                    .padding(.top, placement.panelTopOffset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.panelAlignment)
-                    .padding(12)
             } else {
                 // At accessibility sizes the header and summary are sized before the
                 // spacer, so the summary keeps its full height (stats and the taller
@@ -399,17 +375,28 @@ private struct CityAtlasView: View {
 
     private var header: some View {
         Group {
-            if canShowPassport {
-                if dynamicTypeSize.isAccessibilitySize {
-                    accessibilityPassportHeader
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        headerRow(includesPassport: true)
-                        stackedPassportHeader
+            if dynamicTypeSize.isAccessibilitySize {
+                // Wrap the title beside a fixed 96 pt Filters/Reset pair.
+                HStack(alignment: .top, spacing: 12) {
+                    Text("Transit Atlas")
+                        .font(.headline)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) {
+                        atlasHeaderControls
                     }
+                    .fixedSize()
+                    .layoutPriority(1)
                 }
             } else {
-                headerRow(includesPassport: false)
+                HStack(spacing: 4) {
+                    Text("Transit Atlas")
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    atlasHeaderControls
+                }
             }
         }
         .font(.body.weight(.medium))
@@ -420,69 +407,6 @@ private struct CityAtlasView: View {
         .cityAtlasRail()
         .onChange(of: scope) { _ in focusSelection() }
         .onChange(of: boundaryLevel) { _ in focusSelection() }
-    }
-
-    private var stackedPassportHeader: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            headerRow(includesPassport: false)
-            passportEntry(fullWidth: true)
-        }
-    }
-
-    /// Accessibility sizes: the title wraps beside a fixed 96 pt Filters/Reset
-    /// pair, which is never compressed; Rail Passport takes its own row below.
-    private var accessibilityPassportHeader: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Text("Transit Atlas")
-                    .font(.headline)
-                    .lineLimit(nil)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
-                    atlasHeaderControls
-                }
-                .fixedSize()
-                .layoutPriority(1)
-            }
-            passportEntry(fullWidth: true)
-        }
-    }
-
-    private func headerRow(includesPassport: Bool) -> some View {
-        HStack(spacing: 4) {
-            Text("Transit Atlas")
-                .font(.headline)
-                .fixedSize(horizontal: includesPassport, vertical: true)
-            Spacer(minLength: 8)
-            if includesPassport {
-                passportEntry(fullWidth: false)
-            }
-            atlasHeaderControls
-        }
-    }
-
-    private func passportEntry(fullWidth: Bool) -> some View {
-        Button {
-            guard selectedCityID == nil else { return }
-            showsPassport = true
-        } label: {
-            Label {
-                RailPassportCopy.title
-                    .fixedSize(horizontal: !fullWidth, vertical: true)
-            } icon: {
-                Image(systemName: "book.closed.fill")
-                    .accessibilityHidden(true)
-            }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 6)
-            .frame(minHeight: 44)
-            .frame(maxWidth: fullWidth ? .infinity : nil, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityFocused($passportEntryFocused)
-        .accessibilityIdentifier("rail-passport-entry")
     }
 
     @ViewBuilder
