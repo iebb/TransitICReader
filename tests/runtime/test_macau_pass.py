@@ -48,7 +48,7 @@ struct UnrelatedDecoder: TransitCardDecoder {
     static func decodeRecord(data: Data, family: String) -> TransitTransaction? { nil }
     static func decodeTransitRecord(data: Data, index: Int,
                                     auxiliary: [TransitApplicationRecord]) -> TransitTransaction? { nil }
-    static func decodeTravelRecord(data: Data, index: Int, context: [Data] = []) -> TransitTransaction? { nil }
+    static func decodeTravelRecord(data: Data, index: Int, balanceBefore: () -> UInt32?) -> TransitTransaction? { nil }
     static func decodePBOC(data: Data, index: Int, resolveTUnionTerminals: Bool) -> TransitTransaction? { nil }
     static func parseTransitHistory(_ data: Data, sfi: Int, recordIndex: Int,
                                    brand: ICCardBrand, logger: Logger) -> TransitTransaction? { nil }
@@ -81,6 +81,12 @@ enum AdditionalCardHistory {
     static func decode(raw: String, family: String, context: [String] = []) -> TransitTransaction? { nil }
 }
 
+enum TUnionTravelFare {
+    struct BalanceHistory {
+        init(_ records: [Data]) {}
+        func balanceBeforeFen(of record: Data) -> UInt32? { nil }
+    }
+}
 struct TUnionDecoder: TransitCardDecoder {
     static let applicationAID = "A000000632010105"
     static var companion: TransitCardSnapshot?
@@ -91,7 +97,7 @@ struct TUnionDecoder: TransitCardDecoder {
         guard let companion else { throw NFCTestError.unsupportedCard }
         return companion
     }
-    static func decodeTravelRecord(data: Data, index: Int, context: [Data] = []) -> TransitTransaction? { nil }
+    static func decodeTravelRecord(data: Data, index: Int, balanceBefore: () -> UInt32?) -> TransitTransaction? { nil }
     static func decodePBOC(data: Data, index: Int, resolveTUnionTerminals: Bool) -> TransitTransaction? {
         // A canned companion event lets the real application-history pipeline
         // distinguish identical bytes in CNY and MOP without another NFC decoder.

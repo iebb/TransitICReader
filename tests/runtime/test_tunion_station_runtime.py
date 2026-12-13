@@ -18,11 +18,12 @@ def production_decoder_source():
     source = (ROOT / "ios/CardBal/NFC/Decoders/TUnionDecoder.swift").read_text()
     # From the catalogs to the end of the file, including TUnionTravelFare.
     catalog = source[source.index("enum CityUnionStationDatabase {"):].replace("Bundle.main.url(", "resourceURL(")
+    source = source[source.index("struct TUnionDecoder:"):]
     methods = []
     for name in ("decodePBOC", "decodeTravelRecord", "decodePBOCType", "decodeTravelType", "formatBCDTime"):
-        match = re.search(r"^    (?:private )?static func " + name + r"\(.*?^    }", source, re.M | re.S)
-        assert match is not None, name
-        methods.append(match.group())
+        matches = re.findall(r"^    (?:private )?static func " + name + r"\(.*?^    }", source, re.M | re.S)
+        assert matches, name
+        methods.extend(matches)
     return ADAPTERS + catalog + "\nstruct TUnionDecoder {\n" + "\n".join(methods) + "\n}\n"
 
 
@@ -232,6 +233,28 @@ check(TUnionTravelFare.fen(record(), balanceBeforeFen: 5500) == nil, "Mismatch")
 check(TUnionTravelFare.fen(record(), balanceBeforeFen: 5200) == 200, "Match")
 check(TUnionTravelFare.fen(record(), balanceBeforeFen: 5000) == 200, "Unchanged balance")
 check(TUnionTravelFare.limits.impossibleAboveFen == 1_000_000 && TUnionTravelFare.limits.reversedMaxFen == 100_000, "Limits differ from Android")
+// A shared history switches from the single-row scan to its lazy index. Compare
+// each lookup to the original scan, including duplicate and conflicting groups.
+let invalid = record(balance: "0000157C", time: "2026120517FA00")
+let emptyTime = record(time: "00000000000000")
+let short = Data(record(time: "20261205171000").prefix(47))
+for rows in [[later, matching, older, matching, invalid, emptyTime, short],
+             [matching, mismatching, matching, older, later], [short, invalid], []] {
+    var history = TUnionTravelFare.BalanceHistory(rows)
+    for query in [record(), record(), later, matching, older, invalid, emptyTime,
+                  record(time: "20261212000000"), record(time: "20261205142201")] {
+        let expected = TUnionTravelFare.balanceBeforeFen(of: query, in: rows)
+        check(history.balanceBeforeFen(of: query) == expected, "Indexed prior balance differs from scan")
+        let indexed = TUnionDecoder.decodeTravelRecord(data: query, index: 0) { history.balanceBeforeFen(of: query) }!
+        let scanned = decode(query, rows)
+        check(indexed.amountKnown == scanned.amountKnown && indexed.amount == scanned.amount, "Indexed fare differs from scan")
+    }
+}
+var lookups = 0
+for fare in ["000000C8", "FFFFFFFF"] {
+    _ = TUnionDecoder.decodeTravelRecord(data: record(fare: fare), index: 0) { lookups += 1; return nil }
+}
+check(lookups == 0, "Non-candidate fares forced history decoding")
 print("PASS: T-Union little-endian travel fares")
 '''
         with tempfile.TemporaryDirectory(prefix="cardbal-tunion-fare-") as temporary:

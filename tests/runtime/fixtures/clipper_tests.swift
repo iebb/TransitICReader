@@ -48,6 +48,12 @@ final class ClipperTestWallet {
     func save() { savedData = try! JSONEncoder().encode(cards) }
 }
 
+enum TUnionTravelFare {
+    struct BalanceHistory {
+        init(_ records: [Data]) {}
+        func balanceBeforeFen(of record: Data) -> UInt32? { nil }
+    }
+}
 struct UnrelatedDecoder: TransitCardDecoder {
     static let applicationAID = "0000000000"
     static func canDecode(tag: CardTag) async -> Bool { false }
@@ -60,7 +66,7 @@ struct UnrelatedDecoder: TransitCardDecoder {
     static func decodeRecord(data: Data, index: Int) -> TransitTransaction? { nil }
     static func decodeRecord(data: Data, family: String) -> TransitTransaction? { nil }
     static func addingLocalApplication(to snapshot: TransitCardSnapshot, tag: CardTag) async -> TransitCardSnapshot { snapshot }
-    static func decodeTravelRecord(data: Data, index: Int, context: [Data] = []) -> TransitTransaction? { nil }
+    static func decodeTravelRecord(data: Data, index: Int, balanceBefore: () -> UInt32?) -> TransitTransaction? { nil }
     static func decodePBOC(data: Data, index: Int, resolveTUnionTerminals: Bool) -> TransitTransaction? { nil }
     static func parseTransitHistory(_ data: Data, sfi: Int, recordIndex: Int, brand: ICCardBrand, logger: Logger) -> TransitTransaction? { nil }
     static func parseSingleTransaction(_ data: Data, sfi: Int, recordIndex: Int, brand: ICCardBrand, logger: Logger) -> TransitTransaction? { nil }

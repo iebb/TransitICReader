@@ -270,6 +270,7 @@ struct TransactionDecoderRegistry {
     final class Context {
         let hex: [String]
         lazy var data = hex.map { Data(hexString: $0) }
+        lazy var tUnionBalances = TUnionTravelFare.BalanceHistory(data)
 
         init(_ hex: [String]) { self.hex = hex }
     }
@@ -362,7 +363,9 @@ struct TransactionDecoderRegistry {
             if family.localizedCaseInsensitiveContains("City Union"), data.count == 23 {
                 return CityUnionDecoder.decodeTransitRecord(data: data, index: index)
             } else if brand == .tUnion && data.count >= 48 {
-                return TUnionDecoder.decodeTravelRecord(data: data, index: index, context: context.data)
+                return TUnionDecoder.decodeTravelRecord(data: data, index: index) {
+                    context.tUnionBalances.balanceBeforeFen(of: data)
+                }
             } else if data.count == 52 {
                 return KSX6924Decoder.parseTransitHistory(data, sfi: 3, recordIndex: index + 1, brand: brand, logger: os.Logger(subsystem: "ad.neko.cardbal", category: "KSX6924"))
             } else if data.count == 23 {

@@ -247,11 +247,15 @@ class CardWalletStore: ObservableObject {
             }
         }
 
+        let existingContext = TransactionDecoderRegistry.Context(existing)
+        let incomingContext = TransactionDecoderRegistry.Context(incoming)
+        let relatedContext = TransactionDecoderRegistry.Context([])
         let mergedCandidates =
             existing.enumerated().map {
                 IndexedRawRecord(
                     raw: $0.element,
-                    transaction: TransactionDecoderRegistry.decode(raw: $0.element, family: family, technology: technology, context: existing, at: $0.offset, kind: kind),
+                    transaction: TransactionDecoderRegistry.decode(raw: $0.element, family: family, technology: technology,
+                        context: existingContext, at: $0.offset, kind: kind, relatedContext: relatedContext),
                     sourcePriority: 1,
                     sourceIndex: $0.offset
                 )
@@ -259,7 +263,8 @@ class CardWalletStore: ObservableObject {
             incoming.enumerated().map {
                 IndexedRawRecord(
                     raw: $0.element,
-                    transaction: TransactionDecoderRegistry.decode(raw: $0.element, family: family, technology: technology, context: incoming, at: $0.offset, kind: kind),
+                    transaction: TransactionDecoderRegistry.decode(raw: $0.element, family: family, technology: technology,
+                        context: incomingContext, at: $0.offset, kind: kind, relatedContext: relatedContext),
                     sourcePriority: 0,
                     sourceIndex: $0.offset
                 )

@@ -738,13 +738,17 @@ struct TUnionDecoder: TransitCardDecoder {
 
     /// `context` holds the card's other travel records; see `TUnionTravelFare`.
     static func decodeTravelRecord(data: Data, index: Int, context: [Data] = []) -> TransitTransaction? {
+        decodeTravelRecord(data: data, index: index) { TUnionTravelFare.balanceBeforeFen(of: data, in: context) }
+    }
+
+    static func decodeTravelRecord(data: Data, index: Int, balanceBefore: () -> UInt32?) -> TransitTransaction? {
         guard data.count >= 48 else { return nil }
 
         let typeByte = data[0]
         let terminalID = data.subdata(in: 1..<9).hexString.uppercased()
         let subType = data[9]
         let stationID = data.subdata(in: 10..<17).hexString.uppercased()
-        let fareFen = TUnionTravelFare.fen(data, context: context)
+        let fareFen = TUnionTravelFare.fen(data, balanceBefore: balanceBefore)
         let balanceVal = UInt32(bigEndian: data.subdata(in: 21..<25).withUnsafeBytes { $0.load(as: UInt32.self) })
         let dateBCD = data.subdata(in: 25..<32).hexString
         let cityID = data.subdata(in: 32..<34).hexString.uppercased()
@@ -1277,7 +1281,7 @@ enum TUnionTravelFare {
         fen(data) { balanceBeforeFen(of: data, in: context) }
     }
 
-    private static func fen(_ data: Data, balanceBefore: () -> UInt32?) -> UInt32? {
+    static func fen(_ data: Data, balanceBefore: () -> UInt32?) -> UInt32? {
         guard data.count >= 25 else { return nil }
         let bigEndian = uint32(data, at: 17)
         if bigEndian <= limits.impossibleAboveFen { return bigEndian }
@@ -1293,7 +1297,7 @@ enum TUnionTravelFare {
     /// when there is none or records at that time disagree. Records at the same time are not used.
     static func balanceBeforeFen(of record: Data, in context: [Data]) -> UInt32? {
         guard let time = timestamp(record) else { return nil }
-        var latest: String?
+        var latest: UInt64?
         var balances = Set<UInt32>()
         for other in context where other.count >= 48 {
             guard let at = timestamp(other), at < time else { continue }
@@ -1306,15 +1310,64 @@ enum TUnionTravelFare {
         return balances.count == 1 ? balances.first : nil
     }
 
-    /// yyyyMMddHHmmss from the BCD timestamp in bytes 25–31, or nil when it is not BCD.
-    private static func timestamp(_ data: Data) -> String? {
+    /// Local to one history. Keep the first lookup linear; only repeated reversed
+    /// fares need a sorted index of the card's accumulated travel records.
+    struct BalanceHistory {
+        private let records: [Data]
+        private var scanned = false
+        private lazy var entries = Self.index(records)
+
+        init(_ records: [Data]) { self.records = records }
+
+        private static func index(_ records: [Data]) -> [(time: UInt64, balance: UInt32?)] {
+            var entries: [(time: UInt64, balance: UInt32?)] = []
+            let rows = records.compactMap { row -> (time: UInt64, balance: UInt32)? in
+                guard row.count >= 48, let at = timestamp(row) else { return nil }
+                return (at, uint32(row, at: 21))
+            }.sorted { $0.time < $1.time }
+            for row in rows {
+                if let last = entries.last, last.time == row.time {
+                    // Retain conflicts as nil rather than falling back to an older time.
+                    if last.balance != row.balance { entries[entries.count - 1].balance = nil }
+                } else {
+                    entries.append((row.time, row.balance))
+                }
+            }
+            return entries
+        }
+
+        mutating func balanceBeforeFen(of record: Data) -> UInt32? {
+            guard scanned else {
+                scanned = true
+                return TUnionTravelFare.balanceBeforeFen(of: record, in: records)
+            }
+            guard let time = timestamp(record) else { return nil }
+            // Lower bound excludes all records at the queried time.
+            var low = 0, high = entries.count
+            while low < high {
+                let mid = low + (high - low) / 2
+                if entries[mid].time < time { low = mid + 1 } else { high = mid }
+            }
+            return low == 0 ? nil : entries[low - 1].balance
+        }
+    }
+
+    /// Packed yyyyMMddHHmmss has the same order as the BCD digit string.
+    private static func timestamp(_ data: Data) -> UInt64? {
         guard data.count >= 32 else { return nil }
-        let text = Array(data)[25..<32].map { String(format: "%02X", $0) }.joined()
-        return text.allSatisfy({ $0 >= "0" && $0 <= "9" }) && text.contains(where: { $0 != "0" }) ? text : nil
+        return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> UInt64? in
+            var time: UInt64 = 0
+            for offset in 25..<32 {
+                let byte = bytes[offset]
+                guard byte >> 4 <= 9, byte & 0x0F <= 9 else { return nil }
+                time = time << 8 | UInt64(byte)
+            }
+            return time == 0 ? nil : time
+        }
     }
 
     private static func uint32(_ data: Data, at offset: Int, littleEndian: Bool = false) -> UInt32 {
-        let bytes = Array(data)[offset..<(offset + 4)]
-        return (littleEndian ? Array(bytes.reversed()) : Array(bytes)).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        let value = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
+        return littleEndian ? UInt32(littleEndian: value) : UInt32(bigEndian: value)
     }
 }
