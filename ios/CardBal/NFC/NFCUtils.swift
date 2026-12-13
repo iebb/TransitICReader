@@ -362,7 +362,7 @@ struct TransactionDecoderRegistry {
             if family.localizedCaseInsensitiveContains("City Union"), data.count == 23 {
                 return CityUnionDecoder.decodeTransitRecord(data: data, index: index)
             } else if brand == .tUnion && data.count >= 48 {
-                return TUnionDecoder.decodeTravelRecord(data: data, index: index, context: contextData)
+                return TUnionDecoder.decodeTravelRecord(data: data, index: index, context: context.data)
             } else if data.count == 52 {
                 return KSX6924Decoder.parseTransitHistory(data, sfi: 3, recordIndex: index + 1, brand: brand, logger: os.Logger(subsystem: "ad.neko.cardbal", category: "KSX6924"))
             } else if data.count == 23 {
