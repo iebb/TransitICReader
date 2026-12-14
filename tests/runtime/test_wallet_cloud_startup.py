@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from contextlib import closing
 from pathlib import Path
 
@@ -31,6 +32,7 @@ def production_source():
         store[:store.index("    private var imageCache:")],
         section("    private let iCloudBackupKey", "    func upsert("),
         section("    func setCustomTitle(", "    func setCustomDisplaySerialNumber("),
+        section("    func setHideSerialNumber(", "    func setFrostedHeader("),
         section("    func deleteCard(", "    func presets("),
         section("    private enum CloudRequest", "    @discardableResult\n    func importSnapshots("),
         section("    func exportBackup()", "    func updateOrder()"),
@@ -51,7 +53,8 @@ def production_source():
 HARNESS = r'''
 let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let suite = UUID().uuidString
-let testDefaults = UserDefaults(suiteName: suite)!
+let activeSuite = CommandLine.arguments.dropFirst(3).first ?? suite
+let testDefaults = UserDefaults(suiteName: activeSuite)!
 func sandboxURLs(for: FileManager.SearchPathDirectory, in: FileManager.SearchPathDomainMask) -> [URL] { [root] }
 
 // Empty history and no card faces in these fixtures.
@@ -129,6 +132,12 @@ final class Lookup {
     }
 }
 
+func assertHiddenNumber(_ cards: [SavedCardRecord], _ source: String) {
+    guard let card = cards.first(where: { $0.id == "keep" }) else { fatalError("Missing card in \(source)") }
+    precondition(card.scannedAt.timeIntervalSinceReferenceDate == 20, "Lost newer scan in \(source)")
+    precondition(card.hideSerialNumber == true, "Newer scan made the hidden card number visible in \(source)")
+}
+
 extension CardWalletStore {
     @MainActor func enqueueBackup() async {
         precondition(testDefaults.double(forKey: localDataUpdatedAtKey) > 150, "Edit did not advance local timestamp")
@@ -139,6 +148,10 @@ extension CardWalletStore {
     }
 
     @MainActor func exercise(_ scenario: String) async throws {
+        if scenario == "reopen-hidden" {
+            assertHiddenNumber(cards, "relaunched wallet before sync")
+            return
+        }
         let cloud = TestKVS.default
         let container = root.appendingPathComponent("container")
         var requests = Lookup.requests.stream.makeAsyncIterator()
@@ -147,8 +160,44 @@ extension CardWalletStore {
         precondition(cloudRequests == [.startup] && !isApplyingCloudSync)
         precondition(cloud.reads == 0 && cloud.uploads.isEmpty)
 
-        let automaticOnly = scenario == "fresh" || scenario == "file-only"
-        if scenario == "overlap" || scenario == "stale" {
+        if scenario == "interrupt" {
+            precondition(cards.isEmpty)
+            try importBackup(Data(contentsOf: root.appendingPathComponent("local.json")))
+            precondition(cards.map(\.id) == ["B"] && testDefaults.double(forKey: localDataUpdatedAtKey) > 100)
+            precondition(testDefaults.synchronize() && cloud.reads == 0 && cloud.uploads.isEmpty)
+            return // Exit before the lookup completes, preserving preferences and the committed database.
+        }
+        if scenario == "restart" || scenario == "ordinary" {
+            precondition(cards.map(\.id) == ["B"] && testDefaults.double(forKey: localDataUpdatedAtKey) > 100)
+            precondition(testDefaults.double(forKey: lastAppliedCloudUpdateKey) == 0)
+            startup.release(container)
+            while !cloudWorkers.isEmpty { await Task.yield() }
+            if scenario == "ordinary" {
+                precondition(cards.map(\.id) == ["B"], "Forced an unrelated stale restore")
+                return
+            }
+            // Only the automatic startup backup can publish the reconciled wallet.
+            if cloud.uploads.isEmpty {
+                await automaticCloudSyncTask?.value
+                precondition(cloudLookupID != nil, "No automatic backup after restart")
+                let backup = await requests.next()!
+                backup.release(container)
+                while !cloudWorkers.isEmpty { await Task.yield() }
+            }
+            precondition(cloud.uploads.count == 1)
+            let stored = try CardBackupData.decoder.decode(CardBackupData.self, from: cloud.uploads[0])
+            precondition(stored.cards.map(\.id).sorted() == ["A", "B"], "Restart overwrote unseen cloud card A")
+            precondition(cards.map(\.id).sorted() == ["A", "B"])
+            return
+        }
+
+        let automaticOnly = scenario == "fresh" || scenario == "file-only" || scenario == "hide-number"
+        if scenario == "hide-number" {
+            precondition(cards.first?.hideSerialNumber == false)
+            setHideSerialNumber(true, for: "keep")
+            precondition(cards.first?.hideSerialNumber == true)
+            await enqueueBackup()
+        } else if scenario == "overlap" || scenario == "stale" {
             precondition(cards.count == 2)
             // Explicit restore must reconcile remote-only cards even when the
             // user subsequently edits this device and the cloud stamp is older.
@@ -230,7 +279,10 @@ extension CardWalletStore {
             precondition(cloud.uploads.count == 1, "Expected one coalesced backup")
             let backup = try CardBackupData.decoder.decode(CardBackupData.self, from: cloud.uploads[0])
             precondition(backup.cards == cards)
-            if scenario == "addition" {
+            if scenario == "hide-number" {
+                assertHiddenNumber(cards, "live wallet")
+                assertHiddenNumber(backup.cards, "KVS backup")
+            } else if scenario == "addition" {
                 precondition(syncMessage == "Backup queued for iCloud.")
             } else if scenario == "timeout" {
                 precondition(syncMessage != "Backup queued for iCloud.")
@@ -247,9 +299,9 @@ extension CardWalletStore {
 
 @main enum Driver {
     @MainActor static func main() async throws {
-        defer { testDefaults.removePersistentDomain(forName: suite) }
         let scenario = CommandLine.arguments[2]
-        if scenario == "stale" {
+        defer { if scenario != "interrupt" { testDefaults.removePersistentDomain(forName: activeSuite) } }
+        if scenario == "stale" || scenario == "ordinary" {
             // Local state already superseded the cloud's timestamp (100) at launch.
             testDefaults.set(150.0, forKey: "cardbal_local_data_updated_at")
         } else if scenario == "identity" {
@@ -290,7 +342,7 @@ class WalletCloudStartupTests(unittest.TestCase):
             build = subprocess.run(["swiftc", "-parse-as-library", str(swift), "-o", str(binary)],
                                    capture_output=True, text=True, timeout=120)
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
-            for scenario in ("overlap", "stale", "identity", "timeout", "unavailable",
+            for scenario in ("hide-number", "restart", "ordinary", "overlap", "stale", "identity", "timeout", "unavailable",
                              "missing-directory", "fresh", "addition", "offline-backup", "file-only"):
                 with self.subTest(scenario=scenario):
                     self.exercise(binary, path / scenario, scenario)
@@ -299,8 +351,29 @@ class WalletCloudStartupTests(unittest.TestCase):
         local = root / "CardBal/cards.sqlite"
         remote = root / "container/Documents/cards.sqlite"
         remote.parent.mkdir(parents=True)
+        if scenario in ("restart", "ordinary"):
+            suite = "CardBalSynthetic." + uuid.uuid4().hex
+            seed_database(remote, [card("A")])
+            for name, identifier in (("backup", "A"), ("local", "B")):
+                data = dict(version=2, cards=[card(identifier)], faceAssets={})
+                (root / f"{name}.json").write_text(json.dumps(data))
+            if scenario == "ordinary":
+                seed_database(local, [card("B")])
+                self.launch(binary, root, scenario, suite)
+                self.check_database(local, {"B": "B"}, set())
+            else:
+                self.launch(binary, root, "interrupt", suite)
+                self.check_database(local, {"B": "B"}, set())
+                self.launch(binary, root, scenario, suite)
+                for database in (local, remote):
+                    self.check_database(database, {"A": "A", "B": "B"}, set())
+            return
         cards = [card(name) for name in ("keep", "remove", "remote")]
-        if scenario in ("overlap", "stale", "offline-backup"):
+        if scenario == "hide-number":
+            cards = [dict(card("keep"), hideSerialNumber=False)]
+            seed_database(local, cards)
+            cards[0]["scannedAt"] = 20  # cloud still has Show Card Number enabled
+        elif scenario in ("overlap", "stale", "offline-backup"):
             seed_database(local, cards[:2])
         if scenario in ("overlap", "stale"):
             cards[0]["scannedAt"] = 20  # newer scan should not undo an in-flight rename
@@ -311,7 +384,16 @@ class WalletCloudStartupTests(unittest.TestCase):
             seed_database(remote, cards[2:])
             original = remote.read_bytes()
         self.launch(binary, root, scenario)
-        if scenario in ("offline-backup", "file-only"):
+        if scenario == "hide-number":
+            for database in (local, remote):
+                with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+                    row = db.execute("SELECT json_data FROM cards WHERE id = 'keep'").fetchone()
+                    self.assertIsNotNone(row, database)
+                    saved = json.loads(row[0])
+                    self.assertIs(saved.get("hideSerialNumber"), True, database)
+                    self.assertEqual(saved["scannedAt"], 20, database)
+            self.launch(binary, root, "reopen-hidden")
+        elif scenario in ("offline-backup", "file-only"):
             self.assertEqual(remote.read_bytes(), original, "Overwrote SQLite despite failed KVS sync")
             expected = {"remote": "remote"} if scenario == "file-only" else {"keep": "keep", "remove": "remove"}
             self.check_database(local, expected, set())
@@ -333,8 +415,8 @@ class WalletCloudStartupTests(unittest.TestCase):
                 self.launch(binary, root, "fresh")  # valid response on the next launch
                 self.check_database(local, {c["id"]: c["customTitle"] for c in cards}, set())
 
-    def launch(self, binary, root, scenario):
-        run = subprocess.run([str(binary), str(root), scenario], capture_output=True, text=True, timeout=25)
+    def launch(self, binary, root, scenario, *args):
+        run = subprocess.run([str(binary), str(root), scenario, *args], capture_output=True, text=True, timeout=25)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("PASS", run.stdout)
 

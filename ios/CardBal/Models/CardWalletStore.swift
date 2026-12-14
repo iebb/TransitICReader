@@ -49,8 +49,9 @@ class CardWalletStore: ObservableObject {
     private var cloudRequests: Set<CloudRequest> = []
     private var cloudLookupID: UUID?
     private var cloudWorkers: Set<UUID> = []
-    private var titlesEditedDuringRestore: Set<String> = []
-    private var pendingRestore: (local: TimeInterval, fresh: Bool)?
+    private var pendingRestore: RestorePoint?
+    private var editedFields: [String: Set<DisplayField>] = [:]
+    private var interruptedEdits = false
     private var pendingAutoBackup = false
     private var isApplyingCloudSync = false
     private var imageCache: [String: UIImage] = [:]
@@ -61,6 +62,7 @@ class CardWalletStore: ObservableObject {
     private let iCloudBackupKey = "icloud_card_backup"
     private let iCloudBackupUpdatedAtKey = "icloud_card_backup_updated_at"
     private let localDataUpdatedAtKey = "cardbal_local_data_updated_at"
+    private let pendingRestoreKey = "cardbal_cloud_restore_point"
     private let lastAppliedCloudUpdateKey = "cardbal_last_applied_cloud_update_at"
     private let lastUploadedCloudUpdateKey = "cardbal_last_uploaded_cloud_update_at"
 
@@ -413,13 +415,13 @@ class CardWalletStore: ObservableObject {
     func setCustomTitle(_ title: String, for id: String) {
         guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
         cards[index].customTitle = title
-        if save(), pendingRestore != nil { titlesEditedDuringRestore.insert(id) }
+        if save(), pendingRestore != nil { editedFields[id, default: []].insert(.title) }
     }
 
     func setCustomDisplaySerialNumber(_ sn: String, for id: String) {
         guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
         cards[index].customDisplaySerialNumber = sn
-        save()
+        if save(), pendingRestore != nil { editedFields[id, default: []].insert(.number) }
     }
 
     func setRealSerialNumber(_ sn: String, for id: String) {
@@ -446,13 +448,13 @@ class CardWalletStore: ObservableObject {
     func setHideTitleOnImage(_ hide: Bool, for id: String) {
         guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
         cards[index].hideTitleOnImage = hide
-        save()
+        if save(), pendingRestore != nil { editedFields[id, default: []].insert(.hideTitle) }
     }
 
     func setHideSerialNumber(_ hide: Bool, for id: String) {
         guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
         cards[index].hideSerialNumber = hide
-        save()
+        if save(), pendingRestore != nil { editedFields[id, default: []].insert(.hideNumber) }
     }
 
     func setFrostedHeader(_ frosted: Bool, for id: String) {
@@ -769,6 +771,11 @@ class CardWalletStore: ObservableObject {
     }
 
     private enum CloudRequest { case startup, restore, manualRestore, backup, manualBackup }
+    private enum DisplayField { case title, number, hideTitle, hideNumber }
+    private struct RestorePoint: Codable {
+        let local: TimeInterval
+        let fresh: Bool
+    }
     private static let cloudQueue = DispatchQueue(label: "ad.neko.cardbal.cloud-folder",
                                                   qos: .utility, attributes: .concurrent)
 
@@ -780,12 +787,30 @@ class CardWalletStore: ObservableObject {
         Task { @MainActor in requestCloudSync(.manualRestore) }
     }
 
-    // Remember only the local revision, never a wallet snapshot or cloud data.
-    // A first scan during the wait must not hide an unseen cloud-only card.
+    // Persist only the starting revision and empty-wallet flag. Closing during
+    // lookup must not turn the next launch into an upload over an unread backup.
     private func requireCloudRestore() {
         guard pendingRestore == nil else { return }
-        let local = UserDefaults.standard.double(forKey: localDataUpdatedAtKey)
-        pendingRestore = (local, local == 0 && cards.isEmpty && deletedCards.isEmpty)
+        let defaults = UserDefaults.standard
+        let local = defaults.double(forKey: localDataUpdatedAtKey)
+        if let data = defaults.data(forKey: pendingRestoreKey),
+           let point = try? JSONDecoder().decode(RestorePoint.self, from: data) {
+            pendingRestore = point
+            interruptedEdits = local > point.local
+        } else {
+            rememberRestorePoint(RestorePoint(local: local, fresh: local == 0 && cards.isEmpty && deletedCards.isEmpty))
+        }
+    }
+
+    private func rememberRestorePoint(_ point: RestorePoint?) {
+        pendingRestore = point
+        editedFields.removeAll()
+        interruptedEdits = false
+        if let point, let data = try? JSONEncoder().encode(point) {
+            UserDefaults.standard.set(data, forKey: pendingRestoreKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: pendingRestoreKey)
+        }
     }
 
     private func startAutomaticiCloudSync() {
@@ -876,8 +901,7 @@ class CardWalletStore: ObservableObject {
             // The previous account's watermark says nothing about the new one.
             UserDefaults.standard.removeObject(forKey: lastAppliedCloudUpdateKey)
             UserDefaults.standard.removeObject(forKey: lastUploadedCloudUpdateKey)
-            pendingRestore = (0, true)
-            titlesEditedDuringRestore.removeAll()
+            rememberRestorePoint(RestorePoint(local: 0, fresh: true))
         }
         cloudTimeout?.cancel()
         cloudLookupID = nil
@@ -913,8 +937,7 @@ class CardWalletStore: ObservableObject {
             }
             return
         }
-        pendingRestore = nil
-        titlesEditedDuringRestore.removeAll()
+        rememberRestorePoint(nil)
         if pendingAutoBackup || requests.contains(.manualBackup) {
             pendingAutoBackup = false
             automaticCloudSyncTask?.cancel()
@@ -1000,7 +1023,7 @@ class CardWalletStore: ObservableObject {
 
     @MainActor
     private func runiCloudRestore(remoteDir: URL?, synced: Bool, manual: Bool,
-                                 baseline: (local: TimeInterval, fresh: Bool)) -> Bool? {
+                                 baseline: RestorePoint) -> Bool? {
         let store = NSUbiquitousKeyValueStore.default
         let cloudUpdatedAt = synced ? store.double(forKey: iCloudBackupUpdatedAtKey) : 0
         let lastApplied = UserDefaults.standard.double(forKey: lastAppliedCloudUpdateKey)
@@ -1017,10 +1040,6 @@ class CardWalletStore: ObservableObject {
                 syncMessage = changed ? "Restore complete" : "Already up to date"
             }
         }
-
-        // A newer scan may replace the remote card's balance and history, but
-        // not a name the user just changed while we were waiting for access.
-        let edits = cards.filter { titlesEditedDuringRestore.contains($0.id) }.map { ($0.id, $0.customTitle) }
 
         // Prefer one complete metadata snapshot. The file and KVS can arrive at
         // different times; unioning both can resurrect records from an older file.
@@ -1045,9 +1064,6 @@ class CardWalletStore: ObservableObject {
         }
 
         if changed {
-            for (id, title) in edits {
-                if let index = cards.firstIndex(where: { $0.id == id }) { cards[index].customTitle = title }
-            }
             guard save(scheduleCloudSync: false) else {
                 restoreFailed = true
                 return nil
@@ -1204,6 +1220,23 @@ class CardWalletStore: ObservableObject {
         }
         if merged.customTitle == nil { merged.customTitle = other.customTitle }
         if merged.customDisplaySerialNumber == nil { merged.customDisplaySerialNumber = other.customDisplaySerialNumber }
+        // Keep the newer reading, but apply local display choices *before*
+        // publishing the card. Never briefly reveal a just-hidden number.
+        if useIncoming && isApplyingCloudSync {
+            let edits = editedFields[local.id] ?? []
+            if edits.contains(.title) || (interruptedEdits && local.customTitle != nil) {
+                merged.customTitle = local.customTitle
+            }
+            if edits.contains(.number) || (interruptedEdits && local.customDisplaySerialNumber != nil) {
+                merged.customDisplaySerialNumber = local.customDisplaySerialNumber
+            }
+            if edits.contains(.hideTitle) || (interruptedEdits && local.hideTitleOnImage == true) {
+                merged.hideTitleOnImage = local.hideTitleOnImage
+            }
+            if edits.contains(.hideNumber) || (interruptedEdits && local.hideSerialNumber == true) {
+                merged.hideSerialNumber = local.hideSerialNumber
+            }
+        }
         if merged.realSerialNumber == nil { merged.realSerialNumber = other.realSerialNumber }
         if merged.pmm == nil { merged.pmm = other.pmm }
         if merged.balanceText == nil { merged.balanceText = other.balanceText }
