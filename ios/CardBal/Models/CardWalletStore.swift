@@ -43,6 +43,15 @@ class CardWalletStore: ObservableObject {
     private var deletedCards: [String: Date] = [:]
     private var automaticCloudSyncTask: Task<Void, Never>?
     private var iCloudChangeObserver: NSObjectProtocol?
+    private var iCloudAccountObserver: NSObjectProtocol?
+    private var cloudStartupTask: Task<Void, Never>?
+    private var cloudTimeout: Task<Void, Never>?
+    private var cloudRequests: Set<CloudRequest> = []
+    private var cloudLookupID: UUID?
+    private var cloudWorkers: Set<UUID> = []
+    private var titlesEditedDuringRestore: Set<String> = []
+    private var pendingRestore: (local: TimeInterval, fresh: Bool)?
+    private var pendingAutoBackup = false
     private var isApplyingCloudSync = false
     private var imageCache: [String: UIImage] = [:]
     private let remoteFaces = RemoteCardFaceCatalog.shared
@@ -81,7 +90,12 @@ class CardWalletStore: ObservableObject {
 
     deinit {
         automaticCloudSyncTask?.cancel()
+        cloudStartupTask?.cancel()
+        cloudTimeout?.cancel()
         sqlite3_close(db)
+        if let iCloudAccountObserver {
+            NotificationCenter.default.removeObserver(iCloudAccountObserver)
+        }
         if let iCloudChangeObserver {
             NotificationCenter.default.removeObserver(iCloudChangeObserver)
         }
@@ -399,7 +413,7 @@ class CardWalletStore: ObservableObject {
     func setCustomTitle(_ title: String, for id: String) {
         guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
         cards[index].customTitle = title
-        save()
+        if save(), pendingRestore != nil { titlesEditedDuringRestore.insert(id) }
     }
 
     func setCustomDisplaySerialNumber(_ sn: String, for id: String) {
@@ -754,73 +768,171 @@ class CardWalletStore: ObservableObject {
         save()
     }
 
-    private var ubiquityDocumentsURL: URL? {
-        FileManager.default.url(forUbiquityContainerIdentifier: "iCloud.ad.neko.cardbal")?.appendingPathComponent("Documents")
-    }
+    private enum CloudRequest { case startup, restore, manualRestore, backup, manualBackup }
+    private static let cloudQueue = DispatchQueue(label: "ad.neko.cardbal.cloud-folder",
+                                                  qos: .utility, attributes: .concurrent)
 
     func backupToiCloud() {
-        Task { @MainActor in
-            await runiCloudBackup(showProgress: true)
-        }
+        Task { @MainActor in requestCloudSync(.manualBackup) }
     }
 
     func restoreFromiCloud() {
-        Task { @MainActor in
-            let changed = await runiCloudRestore(showProgress: true, force: true)
-            if changed {
-                scheduleAutomaticiCloudBackup(delay: 1_000_000_000)
-            }
-        }
+        Task { @MainActor in requestCloudSync(.manualRestore) }
+    }
+
+    // Remember only the local revision, never a wallet snapshot or cloud data.
+    // A first scan during the wait must not hide an unseen cloud-only card.
+    private func requireCloudRestore() {
+        guard pendingRestore == nil else { return }
+        let local = UserDefaults.standard.double(forKey: localDataUpdatedAtKey)
+        pendingRestore = (local, local == 0 && cards.isEmpty && deletedCards.isEmpty)
     }
 
     private func startAutomaticiCloudSync() {
+        requireCloudRestore()
+        iCloudAccountObserver = NotificationCenter.default.addObserver(
+            forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancelCloudRequests(accountChanged: true) }
+        }
         iCloudChangeObserver = NotificationCenter.default.addObserver(
             forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
-            object: NSUbiquitousKeyValueStore.default,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                let changed = await self.runiCloudRestore(showProgress: false, force: false)
-                if changed {
-                    self.scheduleAutomaticiCloudBackup(delay: 1_000_000_000)
+            object: NSUbiquitousKeyValueStore.default, queue: .main
+        ) { [weak self] notification in
+            let reason = notification.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
+            MainActor.assumeIsolated {
+                if reason == NSUbiquitousKeyValueStoreAccountChange {
+                    self?.cancelCloudRequests(accountChanged: true)
+                } else {
+                    self?.requestCloudSync(.restore)
                 }
             }
         }
-
-        NSUbiquitousKeyValueStore.default.synchronize()
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 750_000_000)
-            let changed = await runiCloudRestore(showProgress: false, force: false)
-            if changed || !cards.isEmpty || !deletedCards.isEmpty {
-                scheduleAutomaticiCloudBackup(delay: 2_000_000_000)
-            }
+        cloudStartupTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
+            self?.requestCloudSync(.startup)
         }
     }
 
     private func scheduleAutomaticiCloudBackup(delay: UInt64 = 3_000_000_000) {
         guard !isSampleWallet && !isApplyingCloudSync else { return }
         automaticCloudSyncTask?.cancel()
-        automaticCloudSyncTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: delay)
-            guard !Task.isCancelled else { return }
-            await runiCloudBackup(showProgress: false)
+        automaticCloudSyncTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: delay) } catch { return }
+            self?.requestCloudSync(.backup)
+        }
+    }
+
+    // The folder lookup is synchronous XPC. Wait off the UI thread and outside
+    // the cooperative executor. Coalesce requests, never cache an account URL.
+    @MainActor
+    private func requestCloudSync(_ request: CloudRequest) {
+        guard !isSampleWallet else {
+            syncMessage = "iCloud is disabled for the development sample wallet."
+            return
+        }
+        if cloudStartupTask != nil {
+            cloudStartupTask?.cancel()
+            cloudStartupTask = nil
+            cloudRequests.insert(.startup) // Even an early manual backup must wait for restore.
+        }
+        if request == .manualBackup || request == .manualRestore {
+            isSyncing = true
+            syncProgress = 0.1
+            syncMessage = "Connecting to iCloud..."
+        }
+        if request == .restore || request == .manualRestore { requireCloudRestore() }
+        if request == .backup { pendingAutoBackup = true }
+        cloudRequests.insert(request)
+        guard cloudLookupID == nil else { return }
+        // Cancellation can't interrupt XPC. Allow one retry without unbounded workers.
+        guard cloudWorkers.count < 2 else { cancelCloudRequests(); return }
+        let id = UUID()
+        cloudLookupID = id
+        cloudWorkers.insert(id)
+        cloudTimeout = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(45)) } catch { return }
+            guard self?.cloudLookupID == id else { return }
+            self?.cancelCloudRequests()
+        }
+        let complete: @MainActor @Sendable (URL?, Bool) -> Void = { [weak self] directory, synced in
+            self?.finishCloudLookup(id, directory: directory, synced: synced)
+        }
+        Self.cloudQueue.async {
+            let synced = NSUbiquitousKeyValueStore.default.synchronize()
+            let directory = FileManager.default.url(forUbiquityContainerIdentifier: "iCloud.ad.neko.cardbal")?
+                .appendingPathComponent("Documents")
+            DispatchQueue.main.async { complete(directory, synced) }
         }
     }
 
     @MainActor
-    private func runiCloudBackup(showProgress: Bool) async {
-        guard !isSampleWallet else {
-            syncMessage = "iCloud is disabled for the development sample wallet."
+    private func cancelCloudRequests(accountChanged: Bool = false) {
+        if accountChanged {
+            cloudStartupTask?.cancel()
+            cloudStartupTask = nil
+            automaticCloudSyncTask?.cancel()
+            pendingAutoBackup = false
+            // The previous account's watermark says nothing about the new one.
+            UserDefaults.standard.removeObject(forKey: lastAppliedCloudUpdateKey)
+            UserDefaults.standard.removeObject(forKey: lastUploadedCloudUpdateKey)
+            pendingRestore = (0, true)
+            titlesEditedDuringRestore.removeAll()
+        }
+        cloudTimeout?.cancel()
+        cloudLookupID = nil
+        cloudRequests.removeAll()
+        if isSyncing {
+            isSyncing = false
+            syncMessage = "iCloud is unavailable. Your cards are saved on this device."
+        }
+    }
+
+    @MainActor
+    private func finishCloudLookup(_ id: UUID, directory: URL?, synced: Bool) {
+        cloudWorkers.remove(id)
+        guard cloudLookupID == id else { return }
+        cloudTimeout?.cancel()
+        cloudLookupID = nil
+        let requests = cloudRequests
+        cloudRequests.removeAll()
+        defer { isSyncing = false }
+
+        // Re-read metadata and the live wallet *after* the wait. No suspension
+        // while applying a merge, and no snapshot taken ahead of that merge.
+        var changed = false
+        if let pendingRestore {
+            guard let result = runiCloudRestore(remoteDir: directory, synced: synced,
+                                               manual: requests.contains(.manualRestore),
+                                               baseline: pendingRestore) else { return }
+            changed = result
+        }
+        guard let directory, synced else {
+            if requests.contains(.manualBackup) || (isSyncing && !changed) {
+                syncMessage = "iCloud is unavailable. Your cards are saved on this device."
+            }
+            return
+        }
+        pendingRestore = nil
+        titlesEditedDuringRestore.removeAll()
+        if pendingAutoBackup || requests.contains(.manualBackup) {
+            pendingAutoBackup = false
+            automaticCloudSyncTask?.cancel()
+            runiCloudBackup(remoteDir: directory, showProgress: requests.contains(.manualBackup))
+        } else if changed || (requests.contains(.startup) && (!cards.isEmpty || !deletedCards.isEmpty)) {
+            scheduleAutomaticiCloudBackup(delay: requests.contains(.startup) ? 2_000_000_000 : 1_000_000_000)
+        }
+    }
+
+    @MainActor
+    private func runiCloudBackup(remoteDir: URL, showProgress: Bool) {
+        guard !cards.isEmpty || !deletedCards.isEmpty else {
+            if showProgress { syncMessage = "Already up to date" }
             return
         }
         guard save(scheduleCloudSync: false) else { return }
         guard let data = exportBackup(includeFaceAssets: false) else {
             syncMessage = "Unable to prepare iCloud backup."
-            return
-        }
-        guard let remoteDir = ubiquityDocumentsURL else {
-            syncMessage = "iCloud is unavailable. Your cards are saved on this device."
             return
         }
         // KVS has a 1 MB total quota. Do not report success for a payload it
@@ -831,11 +943,9 @@ class CardWalletStore: ObservableObject {
         }
 
         if showProgress {
-            isSyncing = true
             syncProgress = 0.1
             syncMessage = "Preparing backup..."
         }
-        defer { if showProgress { isSyncing = false } }
 
         do {
             try FileManager.default.createDirectory(at: remoteDir, withIntermediateDirectories: true)
@@ -889,22 +999,13 @@ class CardWalletStore: ObservableObject {
     }
 
     @MainActor
-    @discardableResult
-    private func runiCloudRestore(showProgress: Bool, force: Bool) async -> Bool {
-        guard !isSampleWallet else {
-            syncMessage = "iCloud is disabled for the development sample wallet."
-            return false
-        }
-        if showProgress {
-            isSyncing = true
-            syncProgress = 0.1
-            syncMessage = "Connecting to iCloud..."
-        }
-
+    private func runiCloudRestore(remoteDir: URL?, synced: Bool, manual: Bool,
+                                 baseline: (local: TimeInterval, fresh: Bool)) -> Bool? {
         let store = NSUbiquitousKeyValueStore.default
-        store.synchronize()
-        let cloudUpdatedAt = store.double(forKey: iCloudBackupUpdatedAtKey)
-        let shouldApplyCloud = shouldApplyCloudData(cloudUpdatedAt: cloudUpdatedAt, force: force)
+        let cloudUpdatedAt = synced ? store.double(forKey: iCloudBackupUpdatedAtKey) : 0
+        let lastApplied = UserDefaults.standard.double(forKey: lastAppliedCloudUpdateKey)
+        let unseen = cloudUpdatedAt > max(baseline.local, lastApplied) || (baseline.fresh && lastApplied == 0)
+        let shouldApplyCloud = unseen || shouldApplyCloudData(cloudUpdatedAt: cloudUpdatedAt, force: manual)
         var changed = false
         var restoreFailed = false
         var appliedMetadata = false
@@ -912,40 +1013,44 @@ class CardWalletStore: ObservableObject {
         isApplyingCloudSync = true
         defer {
             isApplyingCloudSync = false
-            if showProgress {
-                isSyncing = false
-                if !restoreFailed {
-                    syncMessage = changed ? "Restore complete" : "Already up to date"
-                }
+            if manual && !restoreFailed {
+                syncMessage = changed ? "Restore complete" : "Already up to date"
             }
         }
 
+        // A newer scan may replace the remote card's balance and history, but
+        // not a name the user just changed while we were waiting for access.
+        let edits = cards.filter { titlesEditedDuringRestore.contains($0.id) }.map { ($0.id, $0.customTitle) }
+
         // Prefer one complete metadata snapshot. The file and KVS can arrive at
         // different times; unioning both can resurrect records from an older file.
-        if shouldApplyCloud, let data = store.data(forKey: iCloudBackupKey),
+        if shouldApplyCloud, synced, let data = store.data(forKey: iCloudBackupKey),
            (try? CardBackupData.decoder.decode(CardBackupData.self, from: data)) != nil {
             appliedMetadata = true
             changed = mergeBackupData(data, includeAssets: true) || changed
-            if showProgress { syncProgress = 0.6 }
-        } else if shouldApplyCloud, let remoteDir = ubiquityDocumentsURL {
-            if showProgress { syncMessage = "Merging database..." }
+            if manual { syncProgress = 0.6 }
+        } else if shouldApplyCloud, let remoteDir {
+            if manual { syncMessage = "Merging database..." }
             let remoteDB = remoteDir.appendingPathComponent("cards.sqlite")
             if FileManager.default.fileExists(atPath: remoteDB.path) {
                 let databaseChanged = mergeSQLite(from: remoteDB)
                 appliedMetadata = databaseChanged
                 changed = databaseChanged || changed
             }
-            if showProgress { syncProgress = 0.4 }
+            if manual { syncProgress = 0.4 }
         }
 
-        if let remoteDir = ubiquityDocumentsURL {
-            changed = downloadRemoteFaceAssets(from: remoteDir, showProgress: showProgress) || changed
+        if let remoteDir {
+            changed = downloadRemoteFaceAssets(from: remoteDir, showProgress: manual) || changed
         }
 
         if changed {
+            for (id, title) in edits {
+                if let index = cards.firstIndex(where: { $0.id == id }) { cards[index].customTitle = title }
+            }
             guard save(scheduleCloudSync: false) else {
                 restoreFailed = true
-                return false
+                return nil
             }
             markMapDataChanged()
         }
