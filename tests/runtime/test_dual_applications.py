@@ -174,6 +174,7 @@ struct SavedCardRecord: Codable, Equatable {
     var applications: [TransitApplication]?
     var mergedIdentifiers: [String]?
     var faceImageFileName: String?, isUsingImage: Bool?, customDisplaySerialNumber: String?
+    var hideTitleOnImage: Bool?, hideSerialNumber: Bool?
     var order = 0
     var isPinned: Bool?
     var enhancedFeliCaDecoded = false
@@ -190,6 +191,11 @@ struct SavedCardRecord: Codable, Equatable {
     }
 }
 final class Wallet {
+    // Offline reader and import fixtures have no pending iCloud edits.
+    private enum DisplayField { case title, number, hideTitle, hideNumber }
+    private let editedFields: [String: Set<DisplayField>] = [:]
+    private let isApplyingCloudSync = false
+    private let interruptedEdits = false
     var cards: [SavedCardRecord] = []
     var deletedCards: [String: Date] = [:]
     func autoApplyPresetIfMatching(id: String) {}
