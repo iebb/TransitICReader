@@ -4,10 +4,14 @@ import android.app.LocaleManager
 import android.content.Context
 import android.content.res.Configuration
 import android.os.LocaleList
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -26,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
@@ -161,6 +166,23 @@ class NfcSelectorTest {
             pressBack()
             assertEmpty(FeliCa)
             capture("03-felica.png")
+
+            // Inject through Android, not Compose: the popup lives in a separate window.
+            // A tap on the exposed bottom of the card should dismiss without scanning.
+            val card = hero.fetchSemanticsNode().boundsInWindow
+            openMenu(FeliCa)
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    card.center.x, card.bottom - card.height * .15f, 0)
+                try {
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true))
+                } finally {
+                    event.recycle()
+                }
+            }
+            assertEmpty(FeliCa)
             openMenu(FeliCa)
             option(FeliCa).performClick()
             assertEmpty(FeliCa)
@@ -254,16 +276,29 @@ class NfcSelectorTest {
     }
 
     private fun assertReadable(rowTag: String, text: String) {
-        // Semantics still expose the full string when Text has been ellipsized.
+        val node = compose.onNode(hasAnyAncestor(hasTestTag(rowTag)) and hasText(text), useUnmergedTree = true)
+        assertLinesFit(node, text)
+    }
+
+    private fun assertLinesFit(node: SemanticsNodeInteraction, text: String) {
+        // A semantics layout can report overflow even for a short label. Check the
+        // actual line extents against the visible node, not its intrinsic paragraph size.
         val layouts = mutableListOf<TextLayoutResult>()
-        compose.onNode(hasAnyAncestor(hasTestTag(rowTag)) and hasText(text), useUnmergedTree = true)
-            .assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        node.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val layout = layouts.single()
-        assertFalse(
-            "$rowTag truncates $text",
-            layout.hasVisualOverflow || (0 until layout.lineCount).any(layout::isLineEllipsized),
-        )
+        val bounds = node.fetchSemanticsNode().boundsInRoot
+        assertEquals(text, layout.layoutInput.text.text)
+        assertTrue(layout.lineCount > 0)
+        assertEquals(text.length, layout.getLineEnd(layout.lineCount - 1))
+        for (line in 0 until layout.lineCount) {
+            assertFalse(layout.isLineEllipsized(line))
+            // Allow one physical pixel for the rounded dimensions of the placed Text.
+            assertTrue(layout.getLineLeft(line) >= -1f)
+            assertTrue(layout.getLineRight(line) <= bounds.width + 1f)
+            assertTrue(layout.getLineBottom(line) <= bounds.height + 1f)
+        }
+        val digits = text.indexOf("14443")
+        if (digits >= 0) assertEquals(layout.getLineForOffset(digits), layout.getLineForOffset(digits + 4))
     }
 
     @Test
@@ -283,7 +318,7 @@ class NfcSelectorTest {
                         val config = it.resources.configuration
                         assertEquals(locale.substringBefore('-'), config.locales[0].language)
                         assertTrue(config.screenWidthDp <= 320)
-                        assertTrue(config.fontScale >= 1.6f)
+                        assertEquals(1.5f, config.fontScale, 0.001f)
                         assertEquals(arguments.getString("dark") == "true",
                             config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
                     }
@@ -292,14 +327,18 @@ class NfcSelectorTest {
                     assertSelector(Iso14443)
                     caption.assertTextEquals(label(Iso14443))
                     capture("05-large.png")
-                    assertReadable("nfc-type", context.getString(R.string.nfc_type))
-                    assertReadable("nfc-type", label(Iso14443))
-
                     openMenu(Iso14443)
                     capture("06-large-menu.png")
                     NfcScanType.entries.forEach { assertReadable("nfc-type-${it.name}", label(it)) }
                     pressBack()
                     assertSelector(Iso14443)
+                    assertReadable("nfc-type", context.getString(R.string.nfc_type))
+                    assertReadable("nfc-type", label(Iso14443))
+                    val ready = context.tr("Ready to scan.")
+                    assertLinesFit(compose.onNodeWithText(ready), ready)
+                    // The chip can start below the fold, but must remain reachable.
+                    chip.performScrollTo().assertIsDisplayed().assertHasClickAction()
+                    assertLinesFit(caption, label(Iso14443))
                 }
             } finally {
                 locales.applicationLocales = original

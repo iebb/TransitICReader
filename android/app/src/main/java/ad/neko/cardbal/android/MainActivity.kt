@@ -345,7 +345,7 @@ private fun ScanScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item {
-            ScreenHeader(title = "Scan", subtitle = status)
+            ScreenHeader(title = "Scan", subtitle = status, subtitleMaxLines = Int.MAX_VALUE)
         }
         item {
             NfcTypeSelector(type = scanType, enabled = !isReading, onSelect = onSelectType)
@@ -1113,7 +1113,7 @@ private fun CardDetails(card: SavedCardRecord, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ScreenHeader(title: String, subtitle: String? = null) {
+private fun ScreenHeader(title: String, subtitle: String? = null, subtitleMaxLines: Int = 1) {
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1126,7 +1126,7 @@ private fun ScreenHeader(title: String, subtitle: String? = null) {
                     tr(subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
