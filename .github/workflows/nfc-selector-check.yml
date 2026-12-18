@@ -125,8 +125,8 @@ jobs:
                       raise SystemExit(f'{mode}: invalid or incomplete selector PNG')
                   (evidence / f'{mode}-{Path(path).name}').write_bytes(png)
                   count += 1
-              if not count:
-                  raise SystemExit(f'{mode}: no selector screenshots found')
+              if count != (4 if mode == 'standard' else 2):
+                  raise ValueError(f'{mode}: incomplete selector screenshots, found {count}')
               return count
 
           def run_selector(mode, target, *options):
@@ -134,6 +134,7 @@ jobs:
               result = adb('shell', 'am', 'instrument', '-w', '-r', '-e', 'class', target,
                            *options, runner, timeout=240).decode(errors='replace').splitlines()
               passed = result.count('INSTRUMENTATION_STATUS_CODE: 0')
+              print(f'{mode}: {passed} passed')
               if (not passed or f'INSTRUMENTATION_STATUS: class={selector}' not in result
                       or f'INSTRUMENTATION_STATUS: numtests={passed}' not in result
                       or any(line.startswith('INSTRUMENTATION_STATUS_CODE: -') for line in result)
@@ -146,10 +147,12 @@ jobs:
                       error = re.match(r'INSTRUMENTATION_STATUS: stack=([A-Za-z0-9._$]+)', line)
                       if error: print(error[1])
                       if re.search(r'(?:NfcSelectorTest|DualModeRescanRepositoryTest)\.kt:[0-9]+', line): print(line.strip())
-                  raise SystemExit(f'{mode}: incomplete, skipped or failed selector tests')
+                  try: screenshots(mode)
+                  except Exception as error: print(type(error).__name__)
+                  raise ValueError(f'{mode}: incomplete, skipped or failed tests')
               if mode == 'standard' and (passed != 5 or f'INSTRUMENTATION_STATUS: class={wallet}' not in result):
                   raise SystemExit('Expected 4 selector cases and 1 SQLite wallet case')
-              if mode in ('narrow', 'dark') and (passed != 1 or 'INSTRUMENTATION_STATUS: test=narrowLargeText' not in result):
+              if mode != 'standard' and (passed != 1 or 'INSTRUMENTATION_STATUS: test=narrowLargeText' not in result):
                   raise SystemExit('Expected only narrowLargeText to run')
               summary.append(f'NfcSelectorTest ({mode}, API 35 x86_64): {passed} passed, {screenshots(mode)} screenshots')
 
@@ -166,25 +169,30 @@ jobs:
 
           # Exclude the conditional case from the standard run rather than accepting skipped tests.
           narrow = selector + '#narrowLargeText'
-          run_selector('standard', selector + ',' + wallet, '-e', 'notClass', narrow)
-          if adb('shell', 'pm', 'clear', package).strip() != b'Success':
-              raise SystemExit('Could not clear the app before the narrow pass')
-          adb('shell', 'input keyevent KEYCODE_WAKEUP')
-          adb('shell', 'wm dismiss-keyguard')
-          adb('shell', 'settings put system font_scale 1.6')
-          adb('shell', 'wm size 960x1800')
-          adb('shell', 'wm density 480')  # 320 dp wide
-          run_selector('narrow', narrow, '-e', 'narrow', 'true')
-
-          if adb('shell', 'pm', 'clear', package).strip() != b'Success':
-              raise SystemExit('Could not clear app data before dark mode')
-          adb('shell', 'cmd uimode night yes')
           import time
-          time.sleep(2)  # Let Android apply the requested configuration before launching the test.
-          run_selector('dark', narrow, '-e', 'narrow', 'true')
+          failures = []
+          def check(mode, target, *options):
+              try: run_selector(mode, target, *options)
+              except (ValueError, subprocess.SubprocessError) as error:
+                  print(mode, type(error).__name__)
+                  failures.append(mode)
 
+          check('standard', selector + ',' + wallet, '-e', 'notClass', narrow)
+          adb('shell', 'wm size 960x2100')
+          adb('shell', 'wm density 480')  # 320 dp wide
+          adb('shell', 'settings put system font_scale 2.0')
+          for mode, language in [('narrow','en'), ('narrow-ja','ja'), ('narrow-ko','ko'), ('narrow-zh','zh-CN'), ('dark','en')]:
+              if adb('shell', 'pm', 'clear', package).strip() != b'Success':
+                  raise SystemExit('Could not isolate the next pass')
+              if mode == 'dark': adb('shell', 'cmd uimode night yes')
+              adb('shell', 'input keyevent KEYCODE_WAKEUP')
+              adb('shell', 'wm dismiss-keyguard')
+              time.sleep(1)  # Allow system configuration to settle before starting instrumentation.
+              check(mode, narrow, '-e', 'narrow', 'true', '-e', 'language', language, '-e', 'dark', str(mode == 'dark').lower())
+          if failures: summary.append('FAILED: ' + ', '.join(failures))
           (evidence / 'summary.txt').write_text('\n'.join(summary) + '\n')
           print(*summary, sep='\n')
+          if failures: raise SystemExit(1)
           PY
 
       - name: Upload only selector PNGs and aggregate counts
