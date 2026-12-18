@@ -246,17 +246,30 @@ internal object ChineseLocalProtocol {
     private fun uint(bytes: ByteArray) = bytes.fold(0L) { value, byte -> (value shl 8) or (byte.toLong() and 255) }
 }
 
-class ChineseLocalDecoder internal constructor(private val access: ChineseLocalProtocol.SuzhouPIN? = null) : TransitCardDecoder {
+class ChineseLocalDecoder internal constructor(
+    private val access: ChineseLocalProtocol.SuzhouPIN? = null,
+    private val beginCommand: (verify: Boolean) -> Boolean = { true },
+) : TransitCardDecoder {
     override fun canDecode(tag: Tag) = IsoDep.get(tag) != null
     override fun decode(tag: Tag, scannedAt: Instant): TransitCardSnapshot? {
         val technology = IsoDep.get(tag) ?: return null
         return runCatching {
             technology.use { iso ->
                 iso.connect(); iso.timeout = 2500
-                read(tag.id.hexString(), scannedAt, access, iso::transceive)
+                readConnected(tag.id.hexString(), scannedAt, iso::transceive)
             }
         }.getOrNull()
     }
+
+    // A PIN is claimed before checking the card identity. If the Activity pauses or NFC
+    // goes away during those probes, do not send the next command (in particular VERIFY).
+    internal fun readConnected(uid: String, scannedAt: Instant, exchange: (ByteArray) -> ByteArray): TransitCardSnapshot? {
+        return read(uid, scannedAt, access) { request ->
+            check(beginCommand(request.getOrNull(1)?.toInt() == 0x20)) { "Read cancelled" }
+            exchange(request)
+        }
+    }
+
     companion object {
         internal fun read(uid: String, scannedAt: Instant, exchange: (ByteArray) -> ByteArray): TransitCardSnapshot? =
             read(uid, scannedAt, null, exchange)

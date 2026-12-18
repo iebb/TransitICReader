@@ -4,6 +4,7 @@ import ad.neko.cardbal.android.nfc.ChineseLocalProtocol
 import ad.neko.cardbal.android.nfc.OctopusExchangeRate
 import kotlinx.datetime.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import kotlin.time.Duration.Companion.hours
 
@@ -68,6 +69,31 @@ class DualModeRescanTest {
             assertEquals(mainland.rawTransactions, card.rawTransactions)
             assertEquals(mainland.rawTransitHistory, card.rawTransitHistory)
         }
+    }
+
+    @Test fun isoOnlyRescanNeverSubstitutesASerialOrAmountForAnUncalibratedOctopus() {
+        val unknown = octopus.copy(balanceText = null, realSerialNumber = null, exchangeRate = null,
+            resultFields = listOf(ResultField("Card Number (IDm)", octopus.identifierValue)))
+        for (mainland in listOf(tUnion, lingnan)) {
+            val saved = SavedCardRecord.from(TransitApplication.combine(listOf(mainland, unknown))!!)
+            val updated = mainland.copy(balanceText = "CNY 20.00", scannedAt = later)
+            val iso = updated.copy(applications = listOf(TransitApplication.from(updated)))
+            val card = upsertingSnapshot(listOf(saved), iso).single()
+            assertEquals(saved.id, card.id)
+            assertNull(card.realSerialNumber)
+            assertNull(card.balanceText)
+            val apps = card.applications!!
+            assertEquals(TransitApplication.from(unknown), apps.single { it.isOctopus })
+            assertEquals(updated.balanceText, apps.single { !it.isOctopus }.balanceText)
+        }
+    }
+
+    @Test fun separateSingleRadioTapsNeverCreateAnInferredPair() {
+        val f = octopus.copy(applications = listOf(TransitApplication.from(octopus)))
+        val iso = tUnion.copy(applications = listOf(TransitApplication.from(tUnion)))
+        val wallet = upsertingSnapshot(upsertingSnapshot(emptyList(), f), iso)
+        assertEquals(setOf(f.storageIdentifier, iso.storageIdentifier), wallet.map { it.id }.toSet())
+        assertEquals(listOf(1, 1), wallet.map { it.applications!!.size })
     }
 
     @Test fun isoOnlyRescanKeepsTheEntireOctopusApplicationAndAddsToMainlandHistory() {
