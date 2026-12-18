@@ -1,0 +1,134 @@
+name: Verify CardBal 2.8.1 on Android and Mac
+
+on:
+  push:
+    branches: [ci/cardbal-281-6863]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preflight-281-6863
+  cancel-in-progress: false
+
+jobs:
+  reader:
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-read-only: true
+          add-job-summary: never
+
+      - name: Check localization
+        run: python3 tools/localization.py --check
+
+      # preBuild fetches the pinned Git station catalog and builds the assets once.
+      - name: Run all JVM test variants and assemble debug and unsigned release
+        working-directory: android
+        timeout-minutes: 30
+        run: |
+          ./gradlew --no-daemon --console=plain --max-workers=2 \
+            :app:test :app:assembleDebug :app:assembleRelease :app:bundleRelease
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+
+          cd app/build
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          summary = ['Localization, debug APK and unsigned release: passed']
+          for variant in ('Debug', 'Release', 'MinifiedCheck'):
+              task = f'test{variant}UnitTest'
+              suites = [ET.parse(p).getroot() for p in Path('test-results', task).glob('TEST-*.xml')]
+              tests = sum(int(s.get('tests')) for s in suites)
+              skipped = sum(int(s.get('skipped', 0)) for s in suites)
+              failed = sum(int(s.get(key, 0)) for s in suites for key in ('errors', 'failures'))
+              if failed or tests < 287 or skipped:
+                  raise SystemExit(f'Failed or empty JVM test run for {task}')
+              summary.append(f'{task}: {tests - skipped} passed, {skipped} skipped')
+
+          print(*summary, sep='\n')
+          PY
+
+      - name: Verify both unsigned packages, version, bundle and mapping output
+        working-directory: android
+        run: |
+          set -euo pipefail
+          test -s app/build/outputs/mapping/release/mapping.txt
+          test -s app/build/outputs/bundle/release/app-release.aab
+          check_pkg() {
+            local pkg="$1" apk=app/build/outputs/apk/release/app-release-unsigned.apk
+            local badging
+            badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk")
+            case "$badging" in
+              "package: name='$pkg' versionCode='5' versionName='2.8.1'"*) echo "$pkg version 2.8.1, unsigned" ;;
+              *) exit 1 ;;
+            esac
+          }
+          check_pkg ad.neko.cardbal.android
+          ./gradlew --no-daemon --console=plain --max-workers=2 :app:assembleRelease -Pcardbal.gitSigned=true
+          test -s app/build/outputs/mapping/release/mapping.txt
+          check_pkg ad.neko.cardbal.android.gs
+
+  mac:
+    if: github.event.deleted == false
+    runs-on: xcode-27
+    timeout-minutes: 50
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Check release notes and pinned station catalog
+        run: |
+          RELEASE_VERSION=2.8.1 python3 -m tools.release.versions
+          python3 - <<'PY'
+          import json, pathlib
+          base=pathlib.Path('docs/release-notes')
+          notes=json.loads((base/'2.8.1.json').read_text())
+          assert set(notes)=={'en-GB','ja','ko','zh-Hans'} and len(notes['en-GB'])<=500
+          assert all('14443' in v and all(line.startswith('• ') for line in v.splitlines()) for v in notes.values())
+          mac=(base/'macos-2.8.1.md').read_text()
+          assert 'Dongguan' in mac and 'Seoul' in mac and '14443' not in mac and 'CardBal-2.8.1-macOS.zip' in mac
+          PY
+          python3 -m tools.stations.build --source csv --target all --no-sync-android
+      - name: Run all Swift reader, station and release checks, including Dongguan fares
+        run: python3 -m unittest discover -s tests -t . -v
+      - name: Compile and inspect an unsigned universal Mac Catalyst archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/octopus_config.py --output ios/CardBal/Resources/OctopusEnquiryConfig.plist
+          xcodebuild -quiet -project CardBal.xcodeproj -scheme CardBal -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -archivePath "$RUNNER_TEMP/CardBal.xcarchive" -derivedDataPath "$RUNNER_TEMP/Derived" archive \
+            ENABLE_HARDENED_RUNTIME=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            ONLY_ACTIVE_ARCH=NO 'ARCHS=arm64 x86_64'
+          app="$RUNNER_TEMP/CardBal.xcarchive/Products/Applications/CardBal.app/Contents"
+          lipo "$app/MacOS/CardBal" -verify_arch arm64 x86_64
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Info.plist")" = 2.8.1
+          test -s "$app/Resources/cardbal_transit.sqlite"
+          echo '2.8.1 Catalyst universal build includes the station database.'
