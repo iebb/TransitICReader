@@ -40,9 +40,21 @@ class CardBalNfcReader : ViewModel() {
 
     // Each enableReaderMode call gets a fresh identity. Tag callbacks run on a binder thread;
     // protect only state transitions, never hold this lock over NFC, network or system calls.
-    internal class Registration(val type: NfcScanType)
+    internal class Registration(val type: NfcScanType, private val clock: () -> Long) {
+        private val started = clock()
+        private var verificationStarted = false
+        fun expired() = clock() - started >= 60_000_000_000L
+
+        // Called under the same lock as pause/stop. An accepted VERIFY has begun and
+        // cannot be retried or overlapped; a cancelled registration cannot start one.
+        fun beginVerification(): Boolean {
+            if (verificationStarted || expired()) return false
+            verificationStarted = true
+            return true
+        }
+    }
     private var current: Registration? = null
-    private var pendingPIN: ChineseLocalDecoder? = null
+    private var pendingPIN: ChineseLocalProtocol.SuzhouPIN? = null
 
     val latestSnapshot: StateFlow<TransitCardSnapshot?> = _latestSnapshot
     val status: StateFlow<String> = _status
@@ -70,7 +82,7 @@ class CardBalNfcReader : ViewModel() {
 
     fun start(activity: Activity) = start(activity, null)
 
-    private fun start(activity: Activity, pin: ChineseLocalDecoder?) {
+    private fun start(activity: Activity, pin: ChineseLocalProtocol.SuzhouPIN?) {
         clipperLookup = ClipperTransitCatalog.get(activity)
         octopusStore = OctopusMetadataStore(activity.applicationContext.getSharedPreferences(OctopusMetadataStore.PREFERENCES, 0))
         generalPreferences = activity.applicationContext.getSharedPreferences(DeveloperModePreferences.PREFERENCES, 0)
@@ -95,9 +107,12 @@ class CardBalNfcReader : ViewModel() {
     }
 
     @Synchronized
-    internal fun register(pin: ChineseLocalDecoder? = null): Registration? {
-        if (_isReading.value || (pin != null && _scanType.value == NfcScanType.FeliCa)) return null
-        val registration = Registration(_scanType.value)
+    internal fun register(pin: ChineseLocalProtocol.SuzhouPIN? = null, clock: () -> Long = System::nanoTime): Registration? {
+        // After pause, allow the system to re-arm the same radio while a cancelled read
+        // drains. Its callbacks cannot start a new read until the previous one exits.
+        if (_isReading.value && (current != null || pin != null)) return null
+        if (pin != null && _scanType.value == NfcScanType.FeliCa) return null
+        val registration = Registration(_scanType.value, clock)
         current = registration
         pendingPIN = pin
         _status.value = "Ready for NFC."
@@ -108,7 +123,7 @@ class CardBalNfcReader : ViewModel() {
     private fun invalidate() {
         current = null
         pendingPIN = null
-        _isReading.value = false
+        // Only the in-flight callback's finally block can release the exchange slot.
         _isScanning.value = false
     }
 
@@ -142,9 +157,9 @@ class CardBalNfcReader : ViewModel() {
 
     fun readSuzhouWithPIN(activity: Activity, cardInfo: String, pin: String) {
         if (scanType.value == NfcScanType.FeliCa || cardInfo.length != 60 || pin.length != 6 || pin.any { it !in '0'..'9' }) return
-        val decoder = ChineseLocalDecoder(ChineseLocalProtocol.SuzhouPIN(cardInfo.hexToBytes(), pin.hexToBytes()))
-        start(activity, decoder)
-        val registration = synchronized(this) { current?.takeIf { pendingPIN === decoder } } ?: return
+        val access = ChineseLocalProtocol.SuzhouPIN(cardInfo.hexToBytes(), pin.hexToBytes())
+        start(activity, access)
+        val registration = synchronized(this) { current?.takeIf { pendingPIN === access } } ?: return
         // The timer retains only a registration, not the PIN or its decoder.
         android.os.Handler(activity.mainLooper).postDelayed({
             synchronized(this) { if (current === registration) pendingPIN = null }
@@ -170,6 +185,7 @@ class CardBalNfcReader : ViewModel() {
     internal fun readTag(registration: Registration, technologies: Array<String>, attempt: (TransitCardDecoder) -> TransitCardSnapshot?) {
         val pin = synchronized(this) {
             if (current !== registration || _isReading.value || !registration.type.accepts(technologies)) return
+            if (pendingPIN != null && registration.expired()) pendingPIN = null
             if (pendingPIN != null && IsoDep::class.java.name !in technologies) return
             _isReading.value = true
             _status.value = "Reading card..."
@@ -177,7 +193,10 @@ class CardBalNfcReader : ViewModel() {
         }
         try {
             DebugLog.log("Scan", "Tag detected: ${technologies.joinToString(", ") { it.substringAfterLast('.') }}")
-            val candidates = pin?.let { listOf(it) } ?: decoders.filter(registration.type::allows)
+            val candidates = if (pin == null) decoders.filter(registration.type::allows)
+            else listOf(ChineseLocalDecoder(pin) { verify ->
+                synchronized(this) { current === registration && (!verify || registration.beginVerification()) }
+            })
             val snapshot = TransitApplication.combine(read(candidates) { decoder ->
                 if (synchronized(this) { current === registration }) attempt(decoder) else null
             })
@@ -194,7 +213,7 @@ class CardBalNfcReader : ViewModel() {
                 }
             }
         } finally {
-            synchronized(this) { if (current === registration) _isReading.value = false }
+            synchronized(this) { _isReading.value = false }
         }
     }
 

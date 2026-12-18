@@ -1,6 +1,8 @@
 package ad.neko.cardbal.android.nfc
 
 import ad.neko.cardbal.android.data.TransitCardSnapshot
+import ad.neko.cardbal.android.util.hexString
+import ad.neko.cardbal.android.util.hexToBytes
 import android.nfc.NfcAdapter
 import kotlinx.datetime.Instant
 import org.junit.Assert.*
@@ -90,41 +92,103 @@ class NfcScanTypeTest {
         assertNull(reader.latestSnapshot.value)
     }
 
-    @Test fun inFlightReadCannotSwitchAndLateCompletionCannotReplaceNewerResult() {
+    @Test fun staleExchangeCannotOverlapTheNextOneOrPublishAfterPause() {
         val initial = reader.register()!!
+        lateinit var fresh: CardBalNfcReader.Registration
         reader.readTag(initial, a) {
             assertTrue(reader.isReading.value)
             reader.selectType(NfcScanType.FeliCa) { fail("Changed in the middle of the exchange") }
             assertEquals(NfcScanType.All, reader.scanType.value)
             assertTrue(attempts(initial, a).isEmpty())
             reader.pause()
-            reader.selectType(NfcScanType.FeliCa) { fail("Paused") }
-            val fresh = reader.register()!!
-            reader.readTag(fresh, f) { success }
+            assertTrue(reader.isReading.value)
+            fresh = reader.register()!!
+            assertTrue(attempts(fresh, a).isEmpty())
             success.copy(cardFamily = "Stale")
         }
+        assertNull(reader.latestSnapshot.value)
+        assertEquals("Ready for NFC.", reader.status.value)
         assertFalse(reader.isReading.value)
         assertTrue(reader.isScanning.value)
+        reader.readTag(fresh, f) { success }
         assertEquals("Suica", reader.latestSnapshot.value?.cardFamily)
         assertEquals("Read successful: Suica", reader.status.value)
     }
 
+    private fun syntheticAccess() = ChineseLocalProtocol.SuzhouPIN(ByteArray(30) { 1 }, ByteArray(3))
+
     @Test fun switchingClearsPinAndOffRadioTagsCannotConsumeAnEligiblePin() {
-        val pin = ChineseLocalDecoder()
-        val initial = reader.register(pin)!!
+        val initial = reader.register(syntheticAccess())!!
         assertTrue(attempts(initial, f).isEmpty())
-        val claimed = mutableListOf<TransitCardDecoder>()
-        reader.readTag(initial, a) { claimed.add(it); null }
-        assertSame(pin, claimed.single())
+        assertEquals(listOf(ChineseLocalDecoder::class.java), attempts(initial, a))
         assertEquals(decoders.size, attempts(initial, a).size)
-        val armed = reader.register(pin)!!
+        val armed = reader.register(syntheticAccess())!!
         var current = armed
         reader.selectType(NfcScanType.FeliCa) { current = reader.register()!! }
-        assertNull(reader.register(pin))
+        assertNull(reader.register(syntheticAccess()))
         assertTrue(attempts(armed, a).isEmpty())
         assertEquals(listOf(JapaneseICDecoder::class.java), attempts(current, mixed))
         reader.selectType(NfcScanType.Iso14443) { current = reader.register()!! }
-        reader.readTag(current, a) { assertNotSame(pin, it); null }
         assertTrue(attempts(current, a).size > 1)
+    }
+
+    @Test fun pinTimeoutDoesNotDependOnTimerDelivery() {
+        var now = 0L
+        val initial = reader.register(syntheticAccess()) { now }!!
+        now = 60_000_000_000L
+        assertEquals(decoders.size, attempts(initial, a).size)
+    }
+
+    @Test fun interruptedOneShotNeverVerifiesOrReplaysAndAnUninterruptedControlVerifiesOnce() {
+        for (interruption in listOf("pause", "unavailable", "expired", "none")) {
+            val session = CardBalNfcReader()
+            var now = 0L
+            val pending = session.register(syntheticAccess()) { now }!!
+            var active = pending
+            var interrupted = false
+            var checks = 0
+            var overlap = 0
+            var resumed = false
+            session.readTag(pending, a) { decoder ->
+                (decoder as ChineseLocalDecoder).readConnected("01020304", success.scannedAt) { command ->
+                    when {
+                        command[1].toInt() == 0x20 -> { checks++; "63C2".hexToBytes() }
+                        command.hexString() == "00A404000B535558494E2E444446303100" -> "9000".hexToBytes()
+                        command.hexString() == "00B0950000" -> ByteArray(30) { 1 } + "9000".hexToBytes()
+                        command.hexString() == "805C000104" -> {
+                            if (interruption == "expired") {
+                                now = 60_000_000_000L
+                            } else if (interruption != "none") {
+                                interrupted = true
+                                // The next exchange would be VERIFY. Invalidate the registration
+                                // before returning the protected-balance response to the decoder.
+                                if (interruption == "pause") session.pause() else session.unavailable()
+                                session.selectType(NfcScanType.FeliCa) { overlap++ }
+                                active = session.register()!!
+                                resumed = true
+                                session.readTag(active, mixed) { overlap++; null }
+                            }
+                            "6982".hexToBytes()
+                        }
+                        else -> "6A82".hexToBytes()
+                    }
+                }
+            }
+            assertEquals(interruption == "pause" || interruption == "unavailable", interrupted)
+            assertEquals(interrupted, resumed)
+            assertEquals(if (interruption == "none") 1 else 0, checks)
+            assertEquals(0, overlap)
+            assertFalse(session.isReading.value)
+            assertEquals(NfcScanType.All, session.scanType.value)
+            if (interrupted) assertNull(session.latestSnapshot.value)
+            val candidates = mutableListOf<TransitCardDecoder>()
+            session.readTag(active, a) { candidates.add(it); null }
+            assertEquals(decoders.size, candidates.size)
+            session.selectType(NfcScanType.FeliCa) { active = session.register()!! }
+            assertEquals(NfcScanType.FeliCa, active.type)
+            assertEquals(active.type, session.scanType.value)
+            session.readTag(active, f) { success }
+            assertEquals(success, session.latestSnapshot.value)
+        }
     }
 }

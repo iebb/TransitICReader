@@ -1,6 +1,9 @@
 package ad.neko.cardbal.android.ui
 
+import android.app.LocaleManager
 import android.content.Context
+import android.content.res.Configuration
+import android.os.LocaleList
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
@@ -49,6 +52,8 @@ import kotlinx.datetime.Instant
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -126,8 +131,7 @@ class NfcSelectorTest {
         tab("Scan").assertIsSelected()
         option(All).assertDoesNotExist()
         selector.assertIsDisplayed().assertIsEnabled().assertHasClickAction()
-            .assertTextContains(context.getString(R.string.nfc_type))
-            .assertTextContains(label(type))
+            .assertTextEquals(context.getString(R.string.nfc_type), label(type))
     }
 
     private fun assertIdle(type: NfcScanType, status: String = "Ready to scan.") {
@@ -157,6 +161,9 @@ class NfcSelectorTest {
             pressBack()
             assertEmpty(FeliCa)
             capture("03-felica.png")
+            openMenu(FeliCa)
+            option(FeliCa).performClick()
+            assertEmpty(FeliCa)
 
             openMenu(FeliCa)
             option(Iso14443).performClick()
@@ -261,22 +268,41 @@ class NfcSelectorTest {
 
     @Test
     fun narrowLargeText() {
-        if (InstrumentationRegistry.getArguments().getString("narrow") != "true") return
+        val arguments = InstrumentationRegistry.getArguments()
+        if (arguments.getString("narrow") != "true") return
+        assumeTrue(Build.VERSION.SDK_INT >= 33)
         withSamples {
-            launch().use {
-                openMenu(All)
-                option(Iso14443).performClick()
-                assertSelector(Iso14443)
-                caption.assertTextEquals(label(Iso14443))
-                capture("05-large.png")
-                assertReadable("nfc-type", context.getString(R.string.nfc_type))
-                assertReadable("nfc-type", label(Iso14443))
+            val locales = context.getSystemService(LocaleManager::class.java)!!
+            val original = locales.applicationLocales
+            try {
+                val locale = arguments.getString("language", "en")
+                locales.applicationLocales = LocaleList.forLanguageTags(locale)
+                instrumentation.waitForIdleSync()
+                launch().use { scenario ->
+                    scenario.onActivity {
+                        val config = it.resources.configuration
+                        assertEquals(locale.substringBefore('-'), config.locales[0].language)
+                        assertTrue(config.screenWidthDp <= 320)
+                        assertTrue(config.fontScale >= 1.6f)
+                        assertEquals(arguments.getString("dark") == "true",
+                            config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+                    }
+                    openMenu(All)
+                    option(Iso14443).performClick()
+                    assertSelector(Iso14443)
+                    caption.assertTextEquals(label(Iso14443))
+                    capture("05-large.png")
+                    assertReadable("nfc-type", context.getString(R.string.nfc_type))
+                    assertReadable("nfc-type", label(Iso14443))
 
-                openMenu(Iso14443)
-                capture("06-large-menu.png")
-                NfcScanType.entries.forEach { assertReadable("nfc-type-${it.name}", label(it)) }
-                pressBack()
-                assertSelector(Iso14443)
+                    openMenu(Iso14443)
+                    capture("06-large-menu.png")
+                    NfcScanType.entries.forEach { assertReadable("nfc-type-${it.name}", label(it)) }
+                    pressBack()
+                    assertSelector(Iso14443)
+                }
+            } finally {
+                locales.applicationLocales = original
             }
         }
     }
