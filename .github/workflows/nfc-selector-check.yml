@@ -229,7 +229,7 @@ jobs:
           check('standard', selector + ',' + wallet, '-e', 'notClass', narrow)
           adb('shell', 'wm size 960x2100')
           adb('shell', 'wm density 480')  # 320 dp wide
-          adb('shell', 'settings put system font_scale 2.0')
+          adb('shell', 'settings put system font_scale 1.5')
           for mode, language in [('narrow','en'), ('narrow-ja','ja'), ('narrow-ko','ko'), ('narrow-zh','zh-CN'), ('dark','en')]:
               if adb('shell', 'pm', 'clear', package).strip() != b'Success':
                   raise SystemExit('Could not isolate the next pass')
