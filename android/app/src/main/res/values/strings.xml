@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nfc_type">NFC type</string>
+    <string name="nfc_felica_only">FeliCa only</string>
+    <string name="nfc_iso14443_only">ISO 14443 only</string>
+</resources>

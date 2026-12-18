@@ -1,5 +1,13 @@
 package ad.neko.cardbal.android
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.nfc.NfcAdapter
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.compositeOver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
@@ -94,6 +102,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -117,6 +126,7 @@ import ad.neko.cardbal.android.data.TransactionDecoder
 import ad.neko.cardbal.android.data.TripReaderBackup
 import ad.neko.cardbal.android.nfc.CardBalNfcReader
 import ad.neko.cardbal.android.nfc.MadridTtpPreferences
+import ad.neko.cardbal.android.nfc.NfcScanType
 import ad.neko.cardbal.android.nfc.OctopusMetadataStore
 import ad.neko.cardbal.android.nfc.OctopusOnlineDecoder
 import ad.neko.cardbal.android.ui.tr
@@ -129,6 +139,8 @@ import ad.neko.cardbal.android.ui.DualBalanceRows
 import ad.neko.cardbal.android.ui.FeedbackScreen
 import ad.neko.cardbal.android.ui.GeneralSettings
 import ad.neko.cardbal.android.ui.MapViewportBounds
+import ad.neko.cardbal.android.ui.NfcTypeSelector
+import ad.neko.cardbal.android.ui.nfcTypeLabel
 import ad.neko.cardbal.android.ui.RideMapSurface
 import ad.neko.cardbal.android.ui.WalletCard
 import ad.neko.cardbal.android.ui.WalletCardMode
@@ -168,15 +180,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Quick Settings can turn NFC off without pausing this Activity. Only trust the
+    // actual adapter state, not extras, and never auto-start a previously idle reader.
+    private val nfcChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) return
+            if (NfcAdapter.getDefaultAdapter(context)?.isEnabled == true) {
+                if (GeneralSettings.scanOnLaunch || reader.hasStarted) reader.start(this@MainActivity)
+                else reader.pause()
+            } else if (reader.isScanning.value) {
+                reader.stop(this@MainActivity)
+                reader.unavailable()
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        ContextCompat.registerReceiver(this, nfcChanges,
+            IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED)
         // With Scan on Launch off, NFC stays idle until the person taps Scan.
         if (GeneralSettings.scanOnLaunch || reader.hasStarted) reader.start(this)
     }
 
     override fun onPause() {
-        super.onPause()
+        unregisterReceiver(nfcChanges)
         reader.stop(this)
+        super.onPause()
     }
 }
 
@@ -195,6 +225,8 @@ private fun CardBalApp(
     val cards by repository.cards.collectAsState()
     val status by reader.status.collectAsState()
     val isScanning by reader.isScanning.collectAsState()
+    val isReading by reader.isReading.collectAsState()
+    val scanType by reader.scanType.collectAsState()
     val latestSnapshot by reader.latestSnapshot.collectAsState()
     val transactionDecoder = remember { TransactionDecoder(activity.applicationContext) }
     val selectedCard = selectedCardId?.let { id -> cards.firstOrNull { it.id == id } }
@@ -275,6 +307,9 @@ private fun CardBalApp(
                     latestCard = latestSnapshot?.storageIdentifier?.let { id -> cards.firstOrNull { it.id == id } ?: cards.firstOrNull { id in it.identityAliases } } ?: cards.firstOrNull(),
                     status = status,
                     isScanning = isScanning,
+                    isReading = isReading,
+                    scanType = scanType,
+                    onSelectType = { reader.selectType(activity, it) },
                     onScan = { reader.start(activity) },
                     pinCardInfo = latestSnapshot?.takeIf { snapshot ->
                         snapshot.cardFamily == "Suzhou Citizen Card" &&
@@ -296,6 +331,9 @@ private fun ScanScreen(
     latestCard: SavedCardRecord?,
     status: String,
     isScanning: Boolean,
+    isReading: Boolean,
+    scanType: NfcScanType,
+    onSelectType: (NfcScanType) -> Unit,
     onScan: () -> Unit,
     pinCardInfo: String?,
     onScanWithPIN: (String, String) -> Unit,
@@ -310,15 +348,19 @@ private fun ScanScreen(
             ScreenHeader(title = "Scan", subtitle = status)
         }
         item {
+            NfcTypeSelector(type = scanType, enabled = !isReading, onSelect = onSelectType)
+        }
+        item {
             ScanCardHero(
                 latestCard = latestCard,
                 isScanning = isScanning,
+                scanType = scanType,
                 onScan = onScan,
                 onOpenCard = onOpenCard,
             )
         }
         if (latestCard != null) {
-            if (pinCardInfo != null) {
+            if (pinCardInfo != null && scanType != NfcScanType.FeliCa) {
                 item(key = pinCardInfo) { SuzhouPINButton { pin -> onScanWithPIN(pinCardInfo, pin) } }
             }
             item {
@@ -1096,6 +1138,7 @@ private fun ScreenHeader(title: String, subtitle: String? = null) {
 private fun ScanCardHero(
     latestCard: SavedCardRecord?,
     isScanning: Boolean,
+    scanType: NfcScanType,
     onScan: () -> Unit,
     onOpenCard: (SavedCardRecord) -> Unit,
 ) {
@@ -1103,7 +1146,7 @@ private fun ScanCardHero(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (latestCard == null) Modifier.height(260.dp) else Modifier)
+                .testTag("scan-card")
                 .clickable { onScan() },
         ) {
             if (latestCard != null) {
@@ -1113,12 +1156,13 @@ private fun ScanCardHero(
                     modifier = Modifier.swipeUpAction { onOpenCard(latestCard) },
                 )
             } else {
-                EmptyWalletCard(isScanning = isScanning)
+                EmptyWalletCard(isScanning = isScanning, scanType = scanType)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistChip(
                 onClick = onScan,
+                modifier = Modifier.testTag("scan-nfc"),
                 label = { Text(tr(if (isScanning) "NFC active" else "NFC idle")) },
                 leadingIcon = { Icon(Icons.Filled.Nfc, contentDescription = null) },
             )
@@ -1134,56 +1178,56 @@ private fun ScanCardHero(
 }
 
 @Composable
-private fun EmptyWalletCard(isScanning: Boolean) {
-    Box(
+private fun EmptyWalletCard(isScanning: Boolean, scanType: NfcScanType) {
+    // Dark theme accent colors are designed for dark surfaces, not white text on top.
+    val overlay = if (isSystemInDarkTheme()) Color.Black.copy(alpha = 0.55f) else Color.Transparent
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(260.dp)
+            .heightIn(min = 260.dp)
             .background(
                 Brush.linearGradient(
                     listOf(
-                        MaterialTheme.colorScheme.primary,
-                        MaterialTheme.colorScheme.tertiary,
+                        overlay.compositeOver(MaterialTheme.colorScheme.primary),
+                        overlay.compositeOver(MaterialTheme.colorScheme.tertiary),
                         Color(0xFF202533),
                     ),
                 ),
                 MaterialTheme.shapes.extraLarge,
             )
             .padding(22.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(
-                    Modifier
-                        .size(42.dp)
-                        .background(Color.White.copy(alpha = 0.20f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.Nfc, contentDescription = null, tint = Color.White)
-                }
-                Text(
-                    tr("CardBal"),
-                    color = Color.White,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Black,
-                )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                Modifier
+                    .size(42.dp)
+                    .background(Color.White.copy(alpha = 0.20f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Nfc, contentDescription = null, tint = Color.White)
             }
-            Column {
-                Text(
-                    tr(if (isScanning) "NFC active" else "Transit card"),
-                    color = Color.White,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Black,
-                )
-                Text(
-                    tr("FeliCa / ISO7816"),
-                    color = Color.White.copy(alpha = 0.78f),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
+            Text(
+                tr("CardBal"),
+                color = Color.White,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Black,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Column {
+            Text(
+                tr(if (isScanning) "NFC active" else "Transit card"),
+                color = Color.White,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Black,
+            )
+            Text(
+                nfcTypeLabel(scanType),
+                modifier = Modifier.testTag("scan-type-caption"),
+                color = Color.White.copy(alpha = 0.78f),
+                style = MaterialTheme.typography.titleMedium,
+            )
         }
     }
 }

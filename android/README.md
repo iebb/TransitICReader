@@ -83,6 +83,14 @@ retained under `third_party/`.
 
 ## NFC scope
 
+On **Scan**, choose **NFC type** before presenting a card. **All Protocols** polls
+A, B and F as before. **FeliCa only** polls F; **ISO 14443 only** polls A and B,
+including supported MIFARE cards. The choice applies to the next discovery, not to
+saved cards. Lift the card before changing the type and tap it again afterwards.
+If the reader is idle, tap the card area or NFC chip to start. The selection lasts
+until you change it or start a fresh app session. It cannot separate two services
+that use the same radio technology or add support for an unsupported card.
+
 The app implements the same card-format decoders as iPhone, including the
 additional Japanese FeliCa profiles, U-Money, City Union, CEPAS, named Calypso
 networks, Opal, HSL/Waltti and older Clipper. See the

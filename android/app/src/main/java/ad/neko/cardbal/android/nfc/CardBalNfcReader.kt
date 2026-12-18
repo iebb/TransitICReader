@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.SharedPreferences
 import android.nfc.NfcAdapter
 import android.nfc.Tag
+import android.nfc.tech.IsoDep
 import androidx.lifecycle.ViewModel
 import ad.neko.cardbal.android.data.DebugLog
 import ad.neko.cardbal.android.data.TransitCardSnapshot
@@ -13,7 +14,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.Clock
 import ad.neko.cardbal.android.util.hexToBytes
-import java.util.concurrent.atomic.AtomicReference
 
 /** The iOS Developer Mode setting, with the same key and default. */
 object DeveloperModePreferences {
@@ -21,7 +21,7 @@ object DeveloperModePreferences {
     const val ENABLED_KEY = "developerModeEnabled"
 }
 
-class CardBalNfcReader : ViewModel(), NfcAdapter.ReaderCallback {
+class CardBalNfcReader : ViewModel() {
     private var clipperLookup: ClipperLookup = ClipperLookup.Numeric
     private var octopusStore: OctopusMetadataStore? = null
     private var generalPreferences: SharedPreferences? = null
@@ -33,8 +33,16 @@ class CardBalNfcReader : ViewModel(), NfcAdapter.ReaderCallback {
     private val _latestSnapshot = MutableStateFlow<TransitCardSnapshot?>(null)
     private val _status = MutableStateFlow("Ready to scan.")
     private val _isScanning = MutableStateFlow(false)
-    private var readerModeEnabled = false
-    private val suzhouRescan = AtomicReference<ChineseLocalDecoder?>()
+    private val _scanType = MutableStateFlow(NfcScanType.All)
+    private val _isReading = MutableStateFlow(false)
+    val scanType: StateFlow<NfcScanType> = _scanType
+    val isReading: StateFlow<Boolean> = _isReading
+
+    // Each enableReaderMode call gets a fresh identity. Tag callbacks run on a binder thread;
+    // protect only state transitions, never hold this lock over NFC, network or system calls.
+    internal class Registration(val type: NfcScanType)
+    private var current: Registration? = null
+    private var pendingPIN: ChineseLocalDecoder? = null
 
     val latestSnapshot: StateFlow<TransitCardSnapshot?> = _latestSnapshot
     val status: StateFlow<String> = _status
@@ -43,82 +51,151 @@ class CardBalNfcReader : ViewModel(), NfcAdapter.ReaderCallback {
     var hasStarted = false
         private set
 
-    fun start(activity: Activity) {
+    fun selectType(activity: Activity, type: NfcScanType) = selectType(type) {
+        disableReader(activity)
+        start(activity)
+    }
+
+    internal fun selectType(type: NfcScanType, restart: () -> Unit) {
+        val active = synchronized(this) {
+            if (type == _scanType.value || _isReading.value) return
+            _scanType.value = type
+            val listening = current != null
+            invalidate()
+            listening
+        }
+        // Merely choosing a type must not override Scan on Launch being off.
+        if (active) restart()
+    }
+
+    fun start(activity: Activity) = start(activity, null)
+
+    private fun start(activity: Activity, pin: ChineseLocalDecoder?) {
         clipperLookup = ClipperTransitCatalog.get(activity)
         octopusStore = OctopusMetadataStore(activity.applicationContext.getSharedPreferences(OctopusMetadataStore.PREFERENCES, 0))
         generalPreferences = activity.applicationContext.getSharedPreferences(DeveloperModePreferences.PREFERENCES, 0)
         madridPreferences = activity.applicationContext.getSharedPreferences(MadridTtpPreferences.PREFERENCES, 0)
         val adapter = NfcAdapter.getDefaultAdapter(activity)
         if (adapter == null || !adapter.isEnabled) {
-            if (_status.value != "NFC is not available.") DebugLog.log("Scan", "Scan not started: NFC reading is not available")
-            _status.value = "NFC is not available."
-            _isScanning.value = false
-            readerModeEnabled = false
+            unavailable()
             return
         }
-        _isScanning.value = true
-        hasStarted = true
-        if (!readerModeEnabled) {
-            _status.value = "Ready for NFC."
-            DebugLog.log("Scan", "Reader mode on")
+        // Tapping the hero or chip again must not restart a read or lose a pending PIN.
+        if (pin == null && _isScanning.value) return
+        val registration = register(pin) ?: return
+        try {
+            adapter.enableReaderMode(activity, { tag -> onTagDiscovered(registration, tag) }, registration.type.flags, null)
+            hasStarted = true
+            DebugLog.log("Scan", "Reader mode on: ${registration.type}")
+        } catch (failure: RuntimeException) {
+            // NFC settings and Activity transitions can race the adapter check.
+            if (failure !is UnsupportedOperationException && failure !is IllegalStateException && failure !is SecurityException) throw failure
+            unavailable()
         }
-        adapter.enableReaderMode(
-            activity,
-            this,
-            NfcAdapter.FLAG_READER_NFC_A or
-                NfcAdapter.FLAG_READER_NFC_B or
-                NfcAdapter.FLAG_READER_NFC_F or
-                NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK,
-            null,
-        )
-        readerModeEnabled = true
     }
 
-    fun stop(activity: Activity) {
-        suzhouRescan.set(null)
-        NfcAdapter.getDefaultAdapter(activity)?.disableReaderMode(activity)
+    @Synchronized
+    internal fun register(pin: ChineseLocalDecoder? = null): Registration? {
+        if (_isReading.value || (pin != null && _scanType.value == NfcScanType.FeliCa)) return null
+        val registration = Registration(_scanType.value)
+        current = registration
+        pendingPIN = pin
+        _status.value = "Ready for NFC."
+        _isScanning.value = true
+        return registration
+    }
+
+    private fun invalidate() {
+        current = null
+        pendingPIN = null
+        _isReading.value = false
         _isScanning.value = false
-        readerModeEnabled = false
+    }
+
+    @Synchronized
+    internal fun unavailable() {
+        invalidate()
+        if (_status.value != "NFC is not available.") DebugLog.log("Scan", "Scan not started: NFC reading is not available")
+        _status.value = "NFC is not available."
+    }
+
+    @Synchronized
+    internal fun pause() {
+        invalidate()
         _status.value = "Ready to scan."
     }
 
-    fun readSuzhouWithPIN(activity: Activity, cardInfo: String, pin: String) {
-        if (cardInfo.length != 60 || pin.length != 6 || pin.any { it !in '0'..'9' }) return
-        val decoder = ChineseLocalDecoder(ChineseLocalProtocol.SuzhouPIN(cardInfo.hexToBytes(), pin.hexToBytes()))
-        suzhouRescan.set(decoder)
-        start(activity)
-        if (!readerModeEnabled) {
-            suzhouRescan.compareAndSet(decoder, null)
-            return
-        }
-        android.os.Handler(activity.mainLooper).postDelayed({ suzhouRescan.compareAndSet(decoder, null) }, 60_000)
+    fun stop(activity: Activity) {
+        pause()
+        disableReader(activity)
     }
 
-    override fun onTagDiscovered(tag: Tag) {
-        _status.value = "Reading card..."
-        DebugLog.log("Scan", "Tag detected: ${tag.techList.joinToString(", ") { it.substringAfterLast('.') }}, UID ${DebugLog.shortened(tag.id ?: ByteArray(0))}")
-        val scannedAt=Clock.System.now()
-        val declined=mutableListOf<String>()
-        val results=read(suzhouRescan.getAndSet(null)?.let { listOf(it) } ?: decoders) { decoder ->
-            val name=decoder.javaClass.simpleName
-            if(!decoder.canDecode(tag)) return@read null
-            runCatching { decoder.decode(tag,scannedAt) }
-                .onSuccess { snapshot -> if(snapshot==null) declined.add(name) else DebugLog.log("Scan", "$name: read ${snapshot.cardFamily}") }
+    private fun disableReader(activity: Activity) {
+        // Clear the Activity's callback even if the radio was just switched off.
+        try {
+            NfcAdapter.getDefaultAdapter(activity)?.disableReaderMode(activity)
+        } catch (failure: RuntimeException) {
+            if (failure !is UnsupportedOperationException && failure !is IllegalStateException && failure !is SecurityException) throw failure
+            // The registration is already invalid; a late callback cannot publish a read.
+        }
+    }
+
+    fun readSuzhouWithPIN(activity: Activity, cardInfo: String, pin: String) {
+        if (scanType.value == NfcScanType.FeliCa || cardInfo.length != 60 || pin.length != 6 || pin.any { it !in '0'..'9' }) return
+        val decoder = ChineseLocalDecoder(ChineseLocalProtocol.SuzhouPIN(cardInfo.hexToBytes(), pin.hexToBytes()))
+        start(activity, decoder)
+        val registration = synchronized(this) { current?.takeIf { pendingPIN === decoder } } ?: return
+        // The timer retains only a registration, not the PIN or its decoder.
+        android.os.Handler(activity.mainLooper).postDelayed({
+            synchronized(this) { if (current === registration) pendingPIN = null }
+        }, 60_000)
+    }
+
+    private fun onTagDiscovered(registration: Registration, tag: Tag) {
+        val scannedAt = Clock.System.now()
+        val declined = mutableListOf<String>()
+        readTag(registration, tag.techList) { decoder ->
+            val name = decoder.javaClass.simpleName
+            runCatching {
+                if (!decoder.canDecode(tag)) return@readTag null
+                decoder.decode(tag, scannedAt)
+            }
+                .onSuccess { snapshot -> if (snapshot == null) declined.add(name) else DebugLog.log("Scan", "$name: read ${snapshot.cardFamily}") }
                 .onFailure { DebugLog.log("Scan", "$name: " + DebugLog.describe(it)) }
                 .getOrNull()
         }
-        if(declined.isNotEmpty()) DebugLog.log("Scan", "Not for this tag: " + declined.joinToString(", "))
-        val snapshot=TransitApplication.combine(results)
-        if (snapshot == null) {
-            _status.value = "Unsupported card type."
-            DebugLog.log("Scan", "Failed: Unsupported card type.")
-        } else {
-            _latestSnapshot.value = snapshot
-            _status.value = "Read successful: ${snapshot.cardFamily}"
-            DebugLog.log("Scan", "Finished: ${snapshot.cardFamily}, ${snapshot.applications.orEmpty().size.coerceAtLeast(1)} application(s), " +
-                "${snapshot.rawTransactions.size} transactions, ${snapshot.rawTransitHistory.size} trips")
+        if (declined.isNotEmpty()) DebugLog.log("Scan", "Not for this tag: " + declined.joinToString(", "))
+    }
+
+    internal fun readTag(registration: Registration, technologies: Array<String>, attempt: (TransitCardDecoder) -> TransitCardSnapshot?) {
+        val pin = synchronized(this) {
+            if (current !== registration || _isReading.value || !registration.type.accepts(technologies)) return
+            if (pendingPIN != null && IsoDep::class.java.name !in technologies) return
+            _isReading.value = true
+            _status.value = "Reading card..."
+            pendingPIN.also { pendingPIN = null }
         }
-        _isScanning.value = readerModeEnabled
+        try {
+            DebugLog.log("Scan", "Tag detected: ${technologies.joinToString(", ") { it.substringAfterLast('.') }}")
+            val candidates = pin?.let { listOf(it) } ?: decoders.filter(registration.type::allows)
+            val snapshot = TransitApplication.combine(read(candidates) { decoder ->
+                if (synchronized(this) { current === registration }) attempt(decoder) else null
+            })
+            synchronized(this) {
+                if (current !== registration) return
+                if (snapshot == null) {
+                    _status.value = "Unsupported card type."
+                    DebugLog.log("Scan", "Failed: Unsupported card type.")
+                } else {
+                    _latestSnapshot.value = snapshot
+                    _status.value = "Read successful: ${snapshot.cardFamily}"
+                    DebugLog.log("Scan", "Finished: ${snapshot.cardFamily}, ${snapshot.applications.orEmpty().size.coerceAtLeast(1)} application(s), " +
+                        "${snapshot.rawTransactions.size} transactions, ${snapshot.rawTransitHistory.size} trips")
+                }
+            }
+        } finally {
+            synchronized(this) { if (current === registration) _isReading.value = false }
+        }
     }
 
     internal companion object {

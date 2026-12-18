@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nfc_type">NFC 类型</string>
+    <string name="nfc_felica_only">仅限 FeliCa</string>
+    <string name="nfc_iso14443_only">仅限 ISO 14443</string>
+</resources>

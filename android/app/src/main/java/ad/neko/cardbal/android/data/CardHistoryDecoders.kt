@@ -55,7 +55,12 @@ internal fun upsertingSnapshot(cards: List<SavedCardRecord>, snapshot: TransitCa
             val combined = rescanned.withApplications(applications)
             val primary = TransitApplication.primary(applications)
             if (primary == null || primary.selectedAID == snapshot.selectedAID) combined
-            else combined.copy(resultFields = primary.fields, region = primary.region ?: combined.region)
+            // A mainland-only update must not replace the unscanned Octopus identity
+            // (including the automatic title) with a mainland brand or empty FeliCa data.
+            else if (primary.isOctopus) combined.copy(
+                resultFields = primary.fields, region = primary.region ?: existing.region,
+                pmm = existing.pmm, systemCode = primary.systemCode ?: existing.systemCode,
+            ) else combined.copy(resultFields = primary.fields, region = primary.region ?: combined.region)
         } else rescanned
     } else {
         SavedCardRecord.from(snapshot)

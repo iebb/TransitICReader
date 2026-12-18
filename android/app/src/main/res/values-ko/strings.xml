@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nfc_type">NFC 유형</string>
+    <string name="nfc_felica_only">FeliCa만</string>
+    <string name="nfc_iso14443_only">ISO 14443만</string>
+</resources>
