@@ -43,12 +43,12 @@ internal class ChineseHistoryLocations(
 
 class TransactionDecoder internal constructor(
     private val chinese: ChineseHistoryLocations,
+    private val busResolver: BusResolver? = null,
     context: () -> Context,
 ) {
-    constructor(context: Context) : this(ChineseHistoryLocations(context), { context })
+    constructor(context: Context) : this(ChineseHistoryLocations(context), BusResolver.get(context), { context })
 
     private val stationDb by lazy { StationDatabase.get(context()) }
-    private val busResolver by lazy { BusResolver.get(context()) }
     private val clipperCatalog by lazy { ClipperTransitCatalog.get(context()) }
     private val mapDataCache = object : LinkedHashMap<SavedCardRecord, CardMapData>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SavedCardRecord, CardMapData>?): Boolean = size > 64
@@ -416,7 +416,7 @@ class TransactionDecoder internal constructor(
         val exitCode = if (stationFieldMode == JapaneseStationFieldMode.Rail && exitLow != 0) (area shl 16) or exitLow else null
         val entry = entryCode?.let { stationDb.findJapaneseStation("%05X".format(it)) }
         val exit = exitCode?.let { stationDb.findJapaneseStation("%05X".format(it)) }
-        val busOperator = if (stationFieldMode == JapaneseStationFieldMode.Bus) busResolver.resolve(entryLow) else null
+        val busOperator = if (stationFieldMode == JapaneseStationFieldMode.Bus) busResolver?.resolve(entryLow) else null
         val category = when {
             isJapanesePurchaseLike(consoleType, processType) -> TransactionCategory.purchase
             stationFieldMode == JapaneseStationFieldMode.Bus -> TransactionCategory.bus
