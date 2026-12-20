@@ -71,6 +71,9 @@ jobs:
             ENABLE_HARDENED_RUNTIME=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             ONLY_ACTIVE_ARCH=NO 'ARCHS=arm64 x86_64'
           app="$RUNNER_TEMP/CardBal.xcarchive/Products/Applications/CardBal.app/Contents"
-          lipo "$app/MacOS/CardBal" -verify_arch arm64 x86_64
+          test -s "$app/MacOS/CardBal"
+          archs=$(xcrun lipo -archs "$app/MacOS/CardBal")
+          echo "Mac architectures: $archs"
+          for arch in arm64 x86_64; do [[ " $archs " == *" $arch "* ]] || exit 1; done
           test -s "$app/Resources/cardbal_transit.sqlite"
           for lang in en ja ko zh-Hans; do test -s "$app/Resources/$lang.lproj/Localizable.strings"; done

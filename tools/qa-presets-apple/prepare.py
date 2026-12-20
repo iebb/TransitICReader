@@ -43,8 +43,10 @@ for path in source.rglob('*.swift'):
 
 shutil.copytree(source / 'Assets.xcassets', host / 'Assets.xcassets',
                 ignore=shutil.ignore_patterns('AppIcon.icon'))
-(host / 'en.lproj').mkdir()
-shutil.copyfile(source / 'Resources/en.lproj/Localizable.strings', host / 'en.lproj/Localizable.strings')
+for language in ('en', 'ja'):
+    strings = Path(f'{language}.lproj/Localizable.strings')
+    (host / strings).parent.mkdir()
+    shutil.copyfile(source / 'Resources' / strings, host / strings)
 
 # Invented, initially color-only, with no payload, identifier, trips or money.
 blue = {'red': 0.19, 'green': 0.38, 'blue': 0.73}
@@ -57,7 +59,6 @@ card = dict(id='fixture', cardFamily='Suica', isUsingImage=False, color=blue,
 
 # Leave EZL unpublished to exercise the bundle-only path alongside cached tiles.
 # Use the bundled and lettered Suica design variants from this repo.
-# Neither setup nor the simulator fetches any images.
 cards = []
 for family, title in [('jp/pasmo', 'PASMO'), ('jp/suica', 'Suica'),
                       ('jp/icoca', 'ICOCA'), ('kr/tmoney', 'T-money')]:
@@ -77,6 +78,24 @@ for family, title in [('jp/pasmo', 'PASMO'), ('jp/suica', 'Suica'),
             design['name'] = {'en': 'With text: Suica'}
         designs.append(design)
     cards.append(dict(id=family, name={'en': title}, match={'families': [title.lower()]}, designs=designs))
+
+# Only the CI host downloads these two public assets, pinned to the published
+# manifest. The simulator uses the same offline cache as for the bundled PNGs.
+revision = '541529fae988b4394169b0ba4b1ff6f4c30c97ae'
+adult = []
+for variant, title, size, digest in [
+    ('default', 'Standard Adult', 8287, '15f95656c513f37846882c380672fe5d958bb5d745d6f099623751d82fa2a89f'),
+    ('text', 'With text: Standard Adult', 10629, '833c32a11b9defcf62602487525139f96ea1e057f0aad2458d49f4f8b7a6e047'),
+]:
+    path = f'faces/hk/octopus/{variant}.png'
+    url = f'https://raw.githubusercontent.com/iebb/card-faces/{revision}/{path}'
+    data = subprocess.check_output(['curl', '-q', '-fsS', '--retry', '2', '--max-time', '20', url], timeout=75)
+    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+        raise SystemExit(f'Published PNG mismatch: {path}')
+    (host / f'remote.hk.octopus.{variant}.png').write_bytes(data)
+    adult.append(dict(id=variant, name={'en': title}, file=path, sha256=digest, bytes=size))
+cards.append(dict(id='hk/octopus', name={'en': 'Octopus'}, city={'en': 'Hong Kong'},
+                  match={'families': ['octopus']}, designs=adult))
 (host / 'manifest.json').write_text(json.dumps(dict(schemaVersion=2, cards=cards)))
 
 runtimes = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'runtimes', '-j']))['runtimes']

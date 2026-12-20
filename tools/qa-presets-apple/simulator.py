@@ -47,7 +47,8 @@ def screenshots():
                     '--output-path', out], check=True, timeout=60)
     expected = {'01-open', '02-filtered'}
     if phone:
-        expected.update({'03-gallery', '04-retained', '05-cleared', '06-empty', '07-selected', '08-reopened'})
+        expected.update({'03-gallery', '04-retained', '05-cleared', '06-empty', '07-selected', '08-reopened',
+                         '09-octopus', '10-japanese'})
     for test in json.loads((out / 'manifest.json').read_text()):
         for file in test['attachments']:
             match = re.match(r'presetQA-([0-9]{2}-[a-z]+)', file.get('suggestedHumanReadableName', ''))

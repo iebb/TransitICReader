@@ -4,7 +4,6 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.LocaleManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.os.Build
 import android.os.LocaleList
@@ -22,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
@@ -43,19 +43,19 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import ad.neko.cardbal.android.BuildConfig
-import ad.neko.cardbal.android.R
 import ad.neko.cardbal.android.data.RemoteCardFaces
 import ad.neko.cardbal.android.data.RemoteFaceManifest
 import ad.neko.cardbal.android.data.SavedCardColor
 import ad.neko.cardbal.android.data.SavedCardRecord
 import ad.neko.cardbal.android.data.withFaceChoice
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.URL
@@ -85,63 +85,50 @@ class PresetSearchTest {
     private val choices = mutableListOf<String?>()
     private val faceColors = mutableMapOf<String, Int>()
     private val suica = RemoteFaceManifest.token("jp/suica", "default")
-    private val sakura = RemoteFaceManifest.token("jp/suica", "sakura")
+    private val sakura = RemoteFaceManifest.token("jp/suica", "welcome-sakura")
     private val adult = RemoteFaceManifest.token("hk/octopus", "default")
     private val child = RemoteFaceManifest.token("hk/octopus", "child")
+    private val childText = RemoteFaceManifest.token("hk/octopus", "child-text")
     private val tmoney = RemoteFaceManifest.token("kr/tmoney", "default")
-    private val childNames = names("Child", "こども", "어린이", "儿童")
+    private val childNames = names("Standard Child", "一般小児用", "일반 어린이용", "普通小童")
+    private val childTextNames = names("With text: Standard Child", "文字あり：一般小児用", "텍스트 포함: 일반 어린이용", "文字版：普通小童")
+    private val blossomNames = names("Welcome Suica (cherry blossoms)", "Welcome Suica（桜）", "웰컴 스이카 (벚꽃)", "Welcome Suica（樱花）")
 
     private fun names(en: String, ja: String, ko: String, zh: String) =
         mapOf("en" to en, "ja" to ja, "ko" to ko, "zh" to zh)
 
-    // Make the synthetic blossom variant visually distinct without importing any other artwork.
-    private fun blossomPng(original: ByteArray): ByteArray {
-        val options = BitmapFactory.Options().apply { inMutable = true; inSampleSize = 2 }
-        val bitmap = checkNotNull(BitmapFactory.decodeByteArray(original, 0, original.size, options))
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        for ((i, color) in pixels.withIndex()) {
-            if (Color.green(color) > Color.red(color) + 20) pixels[i] = Color.rgb(242, 137, 173)
-        }
-        bitmap.setPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        val output = ByteArrayOutputStream()
-        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
-        bitmap.recycle()
-        return output.toByteArray()
-    }
-
+    // Only CI's verified test-APK assets are used. Keep the catalog small and fill in missing
+    // localized names for cross-language matches; the pixels and published design IDs are real.
     private fun seedCatalog() {
         val directory = File(context.filesDir, "RemoteFaces")
         check(!File(context.filesDir, "CardFaces").exists() && directory.mkdir())
-        fun design(token: String, name: Map<String, String>, drawable: Int): RemoteFaceManifest.Design {
-            val original = context.resources.openRawResource(drawable).use { it.readBytes() }
-            val png = if (token == sakura) blossomPng(original) else original
+        fun design(token: String, name: Map<String, String>? = null): RemoteFaceManifest.Design {
+            val path = token.removePrefix("remote.").removeSuffix(".png").replace('.', '/') + ".png"
+            val png = instrumentation.context.assets.open("qa-presets/$path").use { it.readBytes() }
             File(directory, token).writeBytes(png)
             return RemoteFaceManifest.Design(
-                id = token.removeSuffix(".png").substringAfterLast('.'), name = name, file = token,
+                id = path.substringAfterLast('/').removeSuffix(".png"), name = name, file = "faces/$path",
                 sha256 = RemoteCardFaces.sha256(png), bytes = png.size,
             )
         }
         val catalog = RemoteFaceManifest(RemoteFaceManifest.SUPPORTED_SCHEMA_VERSION, cards = listOf(
             RemoteFaceManifest.Card(
-                "jp/suica", names("Suica", "スイカ", "스이카", "西瓜卡"), names("Tokyo", "東京", "도쿄", "东京"),
+                "jp/suica", names("Suica", "Suica", "스이카", "Suica"), names("Tokyo", "東京", "도쿄", "东京"),
                 match = RemoteFaceManifest.Match(families = listOf("suica")),
+                designs = listOf(design(suica), design(sakura, blossomNames)),
+            ),
+            RemoteFaceManifest.Card(
+                "hk/octopus", names("Octopus", "オクトパス", "옥토퍼스", "八达通") + ("zh-Hant" to "八達通"),
+                names("Hong Kong", "香港", "홍콩", "香港"),
                 designs = listOf(
-                    design(suica, names("Classic", "通常", "기본", "经典"), R.drawable.suica),
-                    design(sakura, names("Cherry blossom", "桜", "벚꽃", "樱花"), R.drawable.suica),
+                    design(adult, names("Standard Adult", "一般大人用", "일반 성인용", "普通成人")),
+                    design(child, childNames),
+                    design(childText, childTextNames),
                 ),
             ),
             RemoteFaceManifest.Card(
-                "hk/octopus", names("Octopus", "オクトパス", "옥토퍼스", "八達通"), names("Hong Kong", "香港", "홍콩", "香港"),
-                // Octopus is not bundled. Use two distinct, text-free local stand-ins in this fake catalog.
-                designs = listOf(
-                    design(adult, names("Adult", "大人", "성인", "成人"), R.drawable.icoca),
-                    design(child, childNames, R.drawable.ezl),
-                ),
-            ),
-            RemoteFaceManifest.Card(
-                "kr/tmoney", names("T-money", "ティーマネー", "티머니", "交通卡"), names("Seoul", "ソウル", "서울", "首尔"),
-                designs = listOf(design(tmoney, names("Sunset", "夕焼け", "노을", "日落"), R.drawable.tmoney)),
+                "kr/tmoney", names("T-money", "ティーマネー", "티머니", "T-money"), names("Seoul", "ソウル", "서울", "首尔"),
+                designs = listOf(design(tmoney)),
             ),
         ))
         File(directory, "manifest.json").writeText(RemoteFaceManifest.json.encodeToString(catalog))
@@ -149,7 +136,18 @@ class PresetSearchTest {
         check(faces.manifest.value == catalog)
         for (entry in catalog.entries) {
             val image = checkNotNull(faces.cachedFace(entry.token))
-            faceColors[entry.token] = image.getPixel(image.width / 5, image.height / 2)
+            // Use a common saturated color rather than a single point that could land on lettering.
+            val samples = mutableMapOf<Int, Int>()
+            for (y in 0 until image.height step 12) for (x in 0 until image.width step 12) {
+                val c = image.getPixel(x, y)
+                val r = Color.red(c)
+                val g = Color.green(c)
+                val b = Color.blue(c)
+                if (Color.alpha(c) == 255 && maxOf(r, g, b) - minOf(r, g, b) > 40) {
+                    samples[c] = 1 + (samples[c] ?: 0)
+                }
+            }
+            faceColors[entry.token] = samples.maxBy { it.value }.key
             image.recycle()
         }
     }
@@ -201,6 +199,38 @@ class PresetSearchTest {
         }
     }
 
+    // Semantics text alone also passes when Material has ellipsized or clipped the placeholder.
+    private fun assertPlaceholderFits() {
+        val expected = translated("Card name, city or design")
+        if (language == "ja") assertEquals("カード名、都市名、デザイン名", expected)
+        val text = compose.onNodeWithText(expected, useUnmergedTree = true)
+        val layouts = mutableListOf<TextLayoutResult>()
+        text.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        val node = text.fetchSemanticsNode()
+        val visible = node.boundsInRoot.intersect(search.fetchSemanticsNode().boundsInRoot)
+        val origin = node.positionInRoot
+        assertEquals(expected, layout.layoutInput.text.text)
+        assertTrue(layout.lineCount > 0)
+        assertEquals(expected.length, layout.getLineEnd(layout.lineCount - 1))
+        for (line in 0 until layout.lineCount) {
+            assertTrue(!layout.isLineEllipsized(line))
+            // Permit a single pixel for fractional text placement and rounding.
+            assertTrue(origin.x + layout.getLineLeft(line) >= visible.left - 1f)
+            assertTrue(origin.x + layout.getLineRight(line) <= visible.right + 1f)
+            assertTrue(origin.y + layout.getLineTop(line) >= visible.top - 1f)
+            assertTrue(origin.y + layout.getLineBottom(line) <= visible.bottom + 1f)
+        }
+        if (language == "ja") {
+            for (offset in expected.indexOf("デザイン名") until expected.length) {
+                val glyph = layout.getBoundingBox(offset)
+                assertTrue(glyph.width > 0f && glyph.height > 0f)
+                assertTrue(origin.x + glyph.left >= visible.left - 1f && origin.x + glyph.right <= visible.right + 1f)
+                assertTrue(origin.y + glyph.top >= visible.top - 1f && origin.y + glyph.bottom <= visible.bottom + 1f)
+            }
+        }
+    }
+
     private fun open() {
         compose.onNode(hasText(translated("Card Face")) and hasClickAction()).performClick()
         tab("Presets").assertIsSelected()
@@ -217,7 +247,7 @@ class PresetSearchTest {
             empty.assertDoesNotExist()
             // The second row can be below the fold on a 320 dp device.
             tile(expected.first()).assertIsDisplayed().assertHasClickAction()
-            if (!compact) expected.drop(1).forEach { tile(it).assertIsDisplayed() }
+            if (!compact && expected.size > 1) tile(expected[1]).assertIsDisplayed().assertHasClickAction()
         }
         for (token in faceColors.keys) if (token !in expected) tile(token).assertDoesNotExist()
         compose.runOnIdle { assertTrue(choices.isEmpty()) }
@@ -231,9 +261,9 @@ class PresetSearchTest {
     }
 
     // Sample the actual device frame, not the cache: wait for asynchronous art to replace blank tiles.
-    private fun Bitmap.containsArt(color: Int): Boolean {
+    private fun Bitmap.containsArt(color: Int, column: IntRange): Boolean {
         var hits = 0
-        for (y in 0 until height step 12) for (x in 0 until width step 12) {
+        for (y in 0 until height step 12) for (x in column step 12) {
             val sample = getPixel(x, y)
             if (abs(Color.red(sample) - Color.red(color)) <= 8 &&
                 abs(Color.green(sample) - Color.green(color)) <= 8 &&
@@ -248,6 +278,12 @@ class PresetSearchTest {
     private fun capture(name: String, vararg visibleArt: String) {
         compose.waitForIdle()
         automation.waitForIdle(400, 5_000)
+        // Both child variants have the same palette. Require the color in each tile's own
+        // column, so an already loaded neighbor cannot conceal a blank preview.
+        val columns = visibleArt.associateWith { token ->
+            val bounds = tile(token).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            bounds.left.toInt() until bounds.right.toInt()
+        }
         val file = File(context.filesDir, "preset-check/$name.png")
         file.parentFile!!.mkdirs()
         compose.waitUntil(timeoutMillis = 10_000) {
@@ -256,7 +292,7 @@ class PresetSearchTest {
                 val pixels = if (frame.config == Bitmap.Config.HARDWARE) {
                     checkNotNull(frame.copy(Bitmap.Config.ARGB_8888, false))
                 } else frame
-                val ready = visibleArt.all { pixels.containsArt(faceColors.getValue(it)) }
+                val ready = columns.all { (token, column) -> pixels.containsArt(faceColors.getValue(token), column) }
                 if (pixels !== frame) pixels.recycle()
                 if (ready) file.outputStream().use { check(frame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                 ready
@@ -264,6 +300,12 @@ class PresetSearchTest {
                 frame.recycle()
             }
         }
+    }
+
+    private fun captureUnfiltered(name: String) {
+        tile(suica).assertIsDisplayed().assertIsSelected()
+        if (compact) capture(name, suica) else capture(name, suica, sakura)
+        assertPlaceholderFits()
     }
 
     @Test
@@ -288,23 +330,20 @@ class PresetSearchTest {
             scenario.onActivity { activity ->
                 val config = activity.resources.configuration
                 assertEquals(language, config.locales[0].language)
-                assertEquals(compact, config.screenWidthDp <= 320)
+                if (compact) assertEquals(320, config.screenWidthDp) else assertTrue(config.screenWidthDp > 320)
                 showPicker(activity)
             }
             open()
-            tile(suica).assertIsDisplayed().assertIsSelected()
-            if (compact) {
-                capture("01-baseline", suica)
-            } else {
+            if (!compact) {
                 compose.onNodeWithText(translated("For This Card")).assertIsDisplayed()
                 compose.onNodeWithText(translated("Other Presets")).assertIsDisplayed()
-                capture("01-baseline", suica, sakura)
             }
+            captureUnfiltered("01-baseline")
 
             filter("Ｓｕｉｃａ", suica, sakura)
             tile(suica).assertIsSelected()
             filter("suica 桜", sakura)
-            tile(sakura).assertIsNotSelected()
+            tile(sakura).assertIsNotSelected().assertTextContains(blossomNames.getValue(language))
             capture("02-blossom", sakura)
             for (name in listOf("Gallery", "Take a Photo")) {
                 tab(name).performClick()
@@ -321,10 +360,17 @@ class PresetSearchTest {
             tile(suica).assertIsSelected()
 
             filter("티머니", tmoney)
-            filter("八達通", adult, child)
-            filter("香港 child", child)
+            filter("八達通", adult, child, childText)
+            filter("香港 child text", childText)
+            tile(childText).assertIsNotSelected().assertTextContains(childTextNames.getValue(language))
+            filter("香港 child", child, childText)
             tile(child).assertIsNotSelected().assertTextContains(childNames.getValue(language))
-            capture("03-other", child)
+            if (compact) {
+                capture("03-other", child)
+            } else {
+                tile(childText).assertIsNotSelected().assertTextContains(childTextNames.getValue(language))
+                capture("03-other", child, childText)
+            }
 
             search.performTouchInput { click() }
             waitForKeyboard()
@@ -333,10 +379,9 @@ class PresetSearchTest {
             capture("04-empty")
             clear.performTouchInput { click() }
             assertQuery("")
-            tile(suica).assertIsDisplayed().assertIsSelected()
-            capture("05-cleared", suica)
+            captureUnfiltered("05-cleared")
 
-            filter("香港 child", child)
+            filter("香港 child", child, childText)
             tile(child).performScrollTo().assertIsDisplayed().assertIsNotSelected().performTouchInput { click() }
             search.assertDoesNotExist()
             compose.runOnIdle { assertTrue(choices.size == 1 && choices.single() == child) }

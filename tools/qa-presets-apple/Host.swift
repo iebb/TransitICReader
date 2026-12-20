@@ -18,7 +18,7 @@ struct PresetHost: App {
             try! Data(contentsOf: png).write(to: directory.appendingPathComponent(entry.token))
         }
         let catalog = RemoteCardFaceCatalog.shared
-        precondition(catalog.manifest?.entries.count == 5)
+        precondition(catalog.manifest?.entries.count == 7)
         precondition(catalog.manifest!.entries.allSatisfy { catalog.cachedImage(for: $0.token) != nil })
         precondition(UIImage(named: "ezl") != nil)
     }
@@ -38,7 +38,13 @@ private struct PickerLauncher: View {
             .accessibilityIdentifier("qa.open")
             .accessibilityValue(Text(verbatim: store.card(withID: "fixture")?.faceImageFileName ?? "none"))
             .sheet(isPresented: $presenting) {
-                CardFacePickerSheet(cardID: "fixture", store: store, selectedPhotoItem: $photo, onCamera: {})
+                let picker = CardFacePickerSheet(cardID: "fixture", store: store, selectedPhotoItem: $photo, onCamera: {})
+                if ProcessInfo.processInfo.environment["QA_NARROW_JA"] == "1" {
+                    // Simulate the narrowest layout without changing the native screen size.
+                    picker.frame(width: 320).environment(\.locale, Locale(identifier: "ja"))
+                } else {
+                    picker
+                }
             }
     }
 }

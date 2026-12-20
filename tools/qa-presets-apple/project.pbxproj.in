@@ -8,7 +8,7 @@
             isa = PBXProject;
             attributes = { TargetAttributes = { A00000000000000000000012 = { TestTargetID = A00000000000000000000011; }; }; };
             buildConfigurationList = A00000000000000000000031;
-            developmentRegion = en; knownRegions = (en, Base);
+            developmentRegion = en; knownRegions = (en, ja, Base);
             mainGroup = A00000000000000000000002; productRefGroup = A00000000000000000000003;
             preferredProjectObjectVersion = 77; projectDirPath = ""; projectRoot = "";
             targets = (A00000000000000000000011, A00000000000000000000012);

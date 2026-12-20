@@ -8,17 +8,44 @@ on:
       - 'android/**'
       - 'tools/qa-presets-android/**'
 
-
 permissions:
   contents: read
 
-concurrency:
-  group: qa-presets-android-7009
-  cancel-in-progress: false
-
 jobs:
-  jvm:
+  changes:
     if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.scope.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/workflows/qa-presets-android.yml
+      - id: scope
+        name: Skip duplicate JVM and release work for QA-only pushes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Missing base, new branch or a long push: conservatively run the full build.
+          if git rev-list HEAD | grep -Fx "$BEFORE" >/dev/null &&
+              git diff --quiet --no-renames "$BEFORE" HEAD -- . \
+                ':(exclude)android/app/src/androidTest/**' \
+                ':(exclude).github/workflows/qa-presets-*.yml' ':(exclude)tools/qa-presets-*/**'; then
+            echo 'build=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  jvm:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    concurrency:
+      group: qa-presets-android-jvm-7009
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -97,6 +124,9 @@ jobs:
 
   emulator:
     if: github.event.deleted == false
+    concurrency:
+      group: qa-presets-android-emulator-7009
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -127,6 +157,47 @@ jobs:
         with:
           cache-read-only: true
           add-job-summary: never
+
+      - name: Stage verified public card faces in the instrumentation APK only
+        working-directory: android
+        timeout-minutes: 3
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          import time
+          from urllib.request import urlopen
+
+          # A small, explicit subset of iebb/card-faces/manifest.json at this revision.
+          revision = '541529fae988b4394169b0ba4b1ff6f4c30c97ae'
+          files = {
+              'jp/suica/default.png': (9686, 'a6edac3aa422bf789fad7adb81013f4a117b270003f61fad6457cc6284165ef9'),
+              'jp/suica/welcome-sakura.png': (20066, '56d21a422d095065c80238c05b908a50d7958ef7dcd4106c10bf06669f1026b8'),
+              'hk/octopus/default.png': (8287, '15f95656c513f37846882c380672fe5d958bb5d745d6f099623751d82fa2a89f'),
+              'hk/octopus/child.png': (8387, '6964eb5fdc10968c9f6252be19604b9aa1ecace47451aa69562b986cf291b26b'),
+              'hk/octopus/child-text.png': (11580, 'c52c1d6613fe6a32504f1e5cc1f89d8a6efb34e7ba1c4a924bc2302bc7c2c9e2'),
+              'kr/tmoney/default.png': (18164, '99a9ba5fd2171207607173c820b7089f255b43b04d04e5fe6af07a1c9ebc1e92'),
+          }
+          assets = Path('app/src/androidTest/assets/qa-presets')
+          assets.mkdir(parents=True)
+          for path, (size, digest) in files.items():
+              url = f'https://raw.githubusercontent.com/iebb/card-faces/{revision}/faces/{path}'
+              for attempt in range(3):
+                  try:
+                      with urlopen(url, timeout=12) as response:
+                          png = response.read(size + 1)
+                      break
+                  except OSError:
+                      if attempt == 2: raise SystemExit('Card artwork download failed') from None
+                      time.sleep(1 + attempt)
+              if (len(png) != size or hashlib.sha256(png).hexdigest() != digest
+                      or not png.startswith(b'\x89PNG\r\n\x1a\n')):
+                  raise SystemExit('Unexpected card artwork bytes')
+              target = assets / path
+              target.parent.mkdir(parents=True, exist_ok=True)
+              target.write_bytes(png)
+          print(f'{len(files)} pinned PNGs verified for androidTest')
+          PY
 
       - name: Prepare accelerated API 34 emulator before opening the app
         timeout-minutes: 7

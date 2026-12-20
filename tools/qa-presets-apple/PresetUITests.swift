@@ -122,5 +122,45 @@ final class PresetUITests: XCTestCase {
         XCTAssertTrue(alternate.isSelected)
         XCTAssertFalse(suica.isSelected)
         capture("08-reopened")
+        checkAdultDesignTitles()
+        captureNarrowJapanesePicker()
+    }
+
+    private func checkAdultDesignTitles() {
+        let standard = app.buttons["card-face.preset.remote.hk.octopus.default.png"]
+        let lettered = app.buttons["card-face.preset.remote.hk.octopus.text.png"]
+        for _ in 0..<2 {
+            if standard.exists && standard.isHittable { break }
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(standard.waitForExistence(timeout: 5))
+        XCTAssertEqual(standard.label, "Hong Kong")
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+        field.typeText("octopus adult\n")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "octopus adult")
+        XCTAssertTrue(standard.waitForExistence(timeout: 5))
+        XCTAssertTrue(lettered.waitForExistence(timeout: 5))
+        XCTAssertTrue(standard.isHittable && lettered.isHittable)
+        XCTAssertEqual(standard.label, "Standard Adult")
+        XCTAssertEqual(lettered.label, "With text: Standard Adult")
+        XCTAssertFalse(suica.exists)
+        capture("09-octopus")
+    }
+
+    private func captureNarrowJapanesePicker() {
+        app.terminate()
+        app.launchArguments = ["-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
+        app.launchEnvironment["QA_NARROW_JA"] = "1"
+        app.launch()
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        open.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(color.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.label, "プリセットを検索")
+        XCTAssertLessThanOrEqual(field.frame.width, 320 - 32)  // Exclude outer horizontal padding.
+        XCTAssertFalse(keyboard.exists)
+        capture("10-japanese")
     }
 }
