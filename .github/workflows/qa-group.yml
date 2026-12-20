@@ -40,9 +40,16 @@ jobs:
           base = pathlib.Path('docs/release-notes')
           notes = json.loads((base / '2.8.2.json').read_text())
           assert set(notes) == {'en-GB','ja','ko','zh-Hans'} and len(notes['en-GB']) <= 500
-          assert all(len(s.splitlines()) == 2 and all(l.startswith('• ') for l in s.splitlines()) for s in notes.values())
+          assert all(len(s.splitlines()) == 5 and all(l.startswith('• ') for l in s.splitlines()) for s in notes.values())
           assert 'CardBal-2.8.2-macOS.zip' in (base / 'macos-2.8.2.md').read_text()
+          assert sum(line.startswith('- ') for line in (base / 'macos-2.8.2.md').read_text().splitlines()) == 6
+          routes={''.join(line.split('\t')[:2]) for line in pathlib.Path('data/stations/routes/raw/tunion_bus_routes.tsv').read_text().splitlines()}
+          stops=json.loads(pathlib.Path('ios/CardBal/Resources/TUnionLineStations.json').read_text())
+          assert len(routes)==509 and not routes.intersection(station[:8] for station in stops)
+          assert stops['2900050500000119']=='公平路渡口' and stops['2900050600000119']=='泰同栈渡口'
+          print('Five bullets per locale, six on Mac; both ferry landings present and no station prefix collisions')
           PY
+          python3 -m unittest -v tests.maintenance.stations.test_tripreader_source.TripReaderSourceTests.test_shanghai_bundles_preserve_prefix_provenance_and_safe_links
           python3 -m unittest -v tests.runtime.test_remote_card_faces tests.maintenance.stations.test_tunion_bus_routes tests.runtime.test_tunion_station_runtime tests.runtime.test_dual_applications tests.runtime.test_localization
           python3 -m unittest -v tests.runtime.test_tunion_bus_routes
           python3 -m tools.qa-group.snapshot
@@ -54,7 +61,8 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/Derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
           app="$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator/CardBal.app"
           test -s "$app/CardBal"
-          test -s "$app/cardbal_transit.sqlite"
+          cmp ios/CardBal/Resources/cardbal_transit.sqlite "$app/cardbal_transit.sqlite"
+          cmp ios/CardBal/Resources/TUnionLineStations.json "$app/TUnionLineStations.json"
           cmp data/stations/routes/raw/tunion_bus_routes.tsv "$app/tunion_bus_routes.tsv"
           for lang in en ja ko zh-Hans; do test -s "$app/$lang.lproj/Localizable.strings"; done
       - name: Check unsigned Mac app for Intel and Apple silicon
@@ -72,7 +80,8 @@ jobs:
           archs=$(xcrun lipo -archs "$app/MacOS/CardBal")
           echo "Mac architectures: $archs"
           for arch in arm64 x86_64; do [[ " $archs " == *" $arch "* ]] || exit 1; done
-          test -s "$app/Resources/cardbal_transit.sqlite"
+          cmp ios/CardBal/Resources/cardbal_transit.sqlite "$app/Resources/cardbal_transit.sqlite"
+          cmp ios/CardBal/Resources/TUnionLineStations.json "$app/Resources/TUnionLineStations.json"
           cmp data/stations/routes/raw/tunion_bus_routes.tsv "$app/Resources/tunion_bus_routes.tsv"
           for lang in en ja ko zh-Hans; do test -s "$app/Resources/$lang.lproj/Localizable.strings"; done
   jvm:
@@ -136,11 +145,22 @@ jobs:
           test -s app/build/outputs/apk/release/app-release-unsigned.apk
 
           python3 - <<'PY'
-          import pathlib, zipfile
+          import pathlib, zipfile, sqlite3, tempfile
           expected = pathlib.Path('../data/stations/routes/raw/tunion_bus_routes.tsv').read_bytes()
           for apk in ['debug/app-debug.apk', 'release/app-release-unsigned.apk']:
               with zipfile.ZipFile(pathlib.Path('app/build/outputs/apk', apk)) as archive:
                   assert any(i.file_size == len(expected) and archive.read(i) == expected for i in archive.infolist()), apk
+                  station_asset, = [i for i in archive.namelist() if i.endswith('/cardbal_transit.sqlite')]
+                  with tempfile.TemporaryDirectory() as check:
+                      db_path = pathlib.Path(check, 'packaged.sqlite')
+                      db_path.write_bytes(archive.read(station_asset))
+                      db = sqlite3.connect(db_path)
+                      assert db.execute('SELECT COUNT(*) FROM cityunion_terminal_prefixes WHERE city_id=?', ('2000',)).fetchone() == (617,)
+                      links=dict(db.execute('SELECT terminal_prefix, station_key FROM cityunion_terminal_prefixes WHERE city_id=?',('2000',)))
+                      assert links['200030300106']=='2900050500000119'
+                      assert links['200030300244']==links['200030300248']=='2900050600000119'
+                      db.close()
+                  print(f'{apk}: station refresh confirmed, both new ferry landings and all three terminal links')
                   print(f'{apk}: 509 route codes in the packaged offline table, identical to Apple source')
           PY
           cd app/build
