@@ -34,13 +34,24 @@ internal object ChineseHistoryMerge {
             if(purchases.count{match(it,t)}!=1) continue
             used.add(t)
             enriched[p]=p.copy(type=t.type,category=t.category,balanceAfter=t.balanceAfter,location=t.location ?: p.location,
-                entryStation=t.entryStation,exitStation=t.exitStation,entryStationCode=t.entryStationCode,exitStationCode=t.exitStationCode)
+                entryStation=t.entryStation,exitStation=t.exitStation,entryStationCode=t.entryStationCode,exitStationCode=t.exitStationCode).apply {
+                // This is the only place a purchase may inherit a route from a trip. If it
+                // already had a terminal or a trip from the first pass, do not guess.
+                historyPlace = if (p.historyPlace == null) t.historyPlace ?: HistoryPlace.NoFallback else HistoryPlace.NoFallback
+            }
         }
         val candidates=input.filter{it !in used}.map{enriched[it] ?: it}
         val groups=candidates.groupBy { tx -> if(purchase(tx) && tx.date!=null) "pboc:${tx.rawData!!.uppercase().drop(10)}" else "raw:${tx.sourceApplicationID}:${tx.rawData}:${tx.recordNumber}" }
         return groups.values.flatMap { group ->
             if(group.size<2 || group.any{it.sourceApplicationID==null} || group.map{it.sourceApplicationID}.distinct().size!=group.size) group
-            else listOf(group.maxBy{(if(it.entryStation!=null || it.exitStation!=null) 4 else 0)+(if(it.location!=null) 2 else 0)})
+            else {
+                val winner = group.maxBy{(if(it.entryStation!=null || it.exitStation!=null) 4 else 0)+(if(it.location!=null) 2 else 0)}
+                // A mirrored payment can keep the other application's raw bytes. Use only
+                // evidence from this existing dedup group, never a second time/fare lookup.
+                val places = group.mapNotNull { it.historyPlace }
+                val place = if (places.size > 1) HistoryPlace.NoFallback else places.singleOrNull()
+                listOf(if (winner.historyPlace == place) winner else winner.copy().also { it.historyPlace = place })
+            }
         }.sortedByDescending{it.date}
     }
     fun cityUnionDirection(purchase:ByteArray,auxiliary:List<TransitApplicationRecord>):Boolean? {

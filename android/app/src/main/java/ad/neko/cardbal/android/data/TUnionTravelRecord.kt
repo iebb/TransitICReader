@@ -73,6 +73,7 @@ internal object TUnionTravelRecord {
         context: () -> List<ByteArray>,
         cityName: (String) -> String?,
         station: (city: String, station: String, terminal: String) -> StationDatabase.ChineseLocation?,
+        busRoutes: TUnionBusRoutes? = null,
     ): TransitTransaction? {
         if (data.size < 48) return null
         val typeByte = data[0].toInt() and 0xff
@@ -83,6 +84,7 @@ internal object TUnionTravelRecord {
         val cityId = data.copyOfRange(32, 34).joinToString("") { "%02X".format(it) }
         val terminalId = data.copyOfRange(1, 9).joinToString("") { "%02X".format(it) }
         val resolved = station(cityId, stationId, terminalId)
+        val city = cityName(cityId)
         val travelType = travelType(typeByte, subType)
         val stationLabel = resolved?.name ?: if (cityId == "5840") "Terminal $terminalId" else "Station $stationId"
         val unresolvedCode = if (cityId == "5840") "TU:5840:1E:$terminalId" else cityId + stationId
@@ -95,7 +97,7 @@ internal object TUnionTravelRecord {
             type = travelType.label,
             category = travelType.category,
             balanceAfter = balance,
-            location = "${cityName(cityId) ?: "City $cityId"} • $stationLabel",
+            location = "${city ?: "City $cityId"} • $stationLabel",
             entryStation = if (travelType.isEntry) stationLabel else null,
             exitStation = if (travelType.isExit) stationLabel else null,
             entryStationCode = if (travelType.isEntry) resolved?.key ?: (if (resolved == null) unresolvedCode else null) else null,
@@ -103,7 +105,10 @@ internal object TUnionTravelRecord {
             currencyCode = "CNY", fractionDigits = 2, issuerTimeZone = "Asia/Shanghai",
             amountKnown = fare != null,
             rawData = raw,
-        )
+        ).apply {
+            // The normal station lookup already includes 1E and padded 18 terminal resolution.
+            if (resolved == null && !city.isNullOrBlank()) historyPlace = busRoutes?.lookup(raw, city)
+        }
     }
 
     private data class TravelType(

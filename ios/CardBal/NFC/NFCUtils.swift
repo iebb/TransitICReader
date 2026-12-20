@@ -525,6 +525,18 @@ enum NFCISO7816AccessPolicy {
 // Helpers moved to end of file
 
 #if !APPCLIP
+// Scope this presentation value to History. Scan and map reuse the same views.
+private struct HistoryBusRouteKey: EnvironmentKey {
+    static let defaultValue: TUnionBusRoute? = nil
+}
+
+extension EnvironmentValues {
+    var historyBusRoute: TUnionBusRoute? {
+        get { self[HistoryBusRouteKey.self] }
+        set { self[HistoryBusRouteKey.self] = newValue }
+    }
+}
+
 struct TransitTransactionRow: View {
     let tx: TransitTransaction
     let cardFamily: String?
@@ -533,6 +545,7 @@ struct TransitTransactionRow: View {
     /// sheet survives the row being removed (e.g. a pane closing on a fold).
     /// Nil keeps the row's own sheet.
     let onOpenDetails: ((TransitTransaction) -> Void)?
+    @Environment(\.historyBusRoute) private var busRoute
     @State private var showingDetails = false
 
     init(
@@ -564,53 +577,29 @@ struct TransitTransactionRow: View {
                     .font(.title2)
                     .frame(width: 30)
                     .foregroundStyle(iconMapping.color)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Localizer.localize(tx.type))
-                        .font(.headline)
-                    HStack(spacing: 4) {
-                        let isRecordOnly = tx.time?.contains("Record #") ?? false
-                        let resolution = CardDateFormatting.resolution(forTimeText: tx.time)
 
-                        if let date = tx.date, date.timeIntervalSince1970 > 86400 {
-                            Text(CardDateFormatting.formatDisplayDateTime(date, brand: brand, resolution: resolution, issuerTimeZone: tx.issuerTimeZone))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        } else if let time = tx.time, !isRecordOnly {
-                            Text(Localizer.localize(time)).font(.caption).foregroundStyle(.secondary)
+                if let busRoute {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            heading.fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            amounts.fixedSize(horizontal: true, vertical: false)
                         }
+                        routeCaption(busRoute)
+                        terminal
                     }
-                    if let locationLine = displayLocationLine {
-                        Text(locationLine)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        heading
+                        if let locationLine = displayLocationLine {
+                            Text(locationLine)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        terminal
                     }
-                    if let term = tx.terminalID, term != tx.type {
-                        Text(Localizer.localize(term)).font(.system(size: 11)).foregroundStyle(.tertiary)
-                    }
-                }
-                
-                Spacer()
-                
-                VStack(alignment: .trailing, spacing: 2) {
-                    if tx.amountKnown && tx.amount != 0 {
-                        let isTopUp = (brand == .snapperPlus || tx.amountIsSigned) ? tx.amount > 0 : (tx.category == .topUp || tx.category == .refund)
-                        
-                        Text((isTopUp ? "+" : "-") + 
-                             formatCurrency(amount: abs(tx.amount), code: currencyCode, fractionDigits: currencyFractionDigits))
-                            .font(.headline.monospacedDigit().bold())
-                            .foregroundStyle(isTopUp ? .green : .primary)
-                    } else if tx.amountKnown && !(brand.isKorean && tx.hasUnresolvedKoreanTransitFare) {
-                        Text("No Charge")
-                            .font(.headline.monospacedDigit().bold())
-                            .foregroundStyle(.secondary)
-                    }
-                    
-                    if let bal = tx.balanceAfter {
-                        Text(formatCurrency(amount: bal, code: currencyCode, fractionDigits: currencyFractionDigits))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
+                    Spacer()
+                    amounts
                 }
             }
             .contentShape(Rectangle())
@@ -618,9 +607,83 @@ struct TransitTransactionRow: View {
         .buttonStyle(.plain)
         .sheet(isPresented: $showingDetails) {
             TransactionDetailView(tx: tx, cardFamily: cardFamily, reportCard: reportCard)
+                .environment(\.historyBusRoute, busRoute)
         }
     }
-    
+
+    private func routeCaption(_ route: TUnionBusRoute) -> some View {
+        // The fare keeps its full width above this caption. Break before the
+        // localized label, not at the distinguishing digit of a long name.
+        ViewThatFits(in: .horizontal) {
+            Text(route.summary).fixedSize()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(route.city)
+                ViewThatFits(in: .horizontal) {
+                    Text(route.label).fixedSize()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Route")
+                        Text(route.name)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(route.label))
+                }
+            }
+        }
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(Localizer.localize(tx.type))
+                .font(.headline)
+            HStack(spacing: 4) {
+                let isRecordOnly = tx.time?.contains("Record #") ?? false
+                let resolution = CardDateFormatting.resolution(forTimeText: tx.time)
+
+                if let date = tx.date, date.timeIntervalSince1970 > 86400 {
+                    Text(CardDateFormatting.formatDisplayDateTime(date, brand: brand, resolution: resolution, issuerTimeZone: tx.issuerTimeZone))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else if let time = tx.time, !isRecordOnly {
+                    Text(Localizer.localize(time)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var terminal: some View {
+        if let term = tx.terminalID, term != tx.type {
+            Text(Localizer.localize(term)).font(.system(size: 11)).foregroundStyle(.tertiary)
+        }
+    }
+
+    private var amounts: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            if tx.amountKnown && tx.amount != 0 {
+                let isTopUp = (brand == .snapperPlus || tx.amountIsSigned) ? tx.amount > 0 : (tx.category == .topUp || tx.category == .refund)
+
+                Text((isTopUp ? "+" : "-") +
+                     formatCurrency(amount: abs(tx.amount), code: currencyCode, fractionDigits: currencyFractionDigits))
+                    .font(.headline.monospacedDigit().bold())
+                    .foregroundStyle(isTopUp ? .green : .primary)
+            } else if tx.amountKnown && !(brand.isKorean && tx.hasUnresolvedKoreanTransitFare) {
+                Text("No Charge")
+                    .font(.headline.monospacedDigit().bold())
+                    .foregroundStyle(.secondary)
+            }
+
+            if let bal = tx.balanceAfter {
+                Text(formatCurrency(amount: bal, code: currencyCode, fractionDigits: currencyFractionDigits))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var iconMapping: (name: String, color: Color) {
         tx.iconInfo
     }
@@ -652,6 +715,7 @@ struct TransactionDetailView: View {
     let cardFamily: String?
     let reportCard: SavedCardRecord?
     @Environment(\.dismiss) var dismiss
+    @Environment(\.historyBusRoute) private var busRoute
 
     init(tx: TransitTransaction, cardFamily: String?, reportCard: SavedCardRecord? = nil) {
         self.tx = tx
@@ -765,7 +829,12 @@ struct TransactionDetailView: View {
                         }
                     }
 
-                    if let travelDetails = tUnionTravelDetails {
+                    if let busRoute {
+                        LabeledContent("City", value: busRoute.city)
+                        LabeledContent("Route", value: busRoute.name)
+                            .fixedSize(horizontal: false, vertical: true)
+                        LabeledContent("Location Code", value: "\(busRoute.cityID) \(busRoute.stationID)")
+                    } else if let travelDetails = tUnionTravelDetails {
                         LabeledContent {
                             Text(travelDetails.cityDisplay)
                         } label: {
@@ -794,7 +863,7 @@ struct TransactionDetailView: View {
                              }
                          }
                     }
-                    if tUnionTravelDetails == nil, let exit = tx.exitStation, tx.category != .purchase {
+                    if busRoute == nil, tUnionTravelDetails == nil, let exit = tx.exitStation, tx.category != .purchase {
                          LabeledContent {
                              HStack(spacing: 4) {
                                  Text(exit)
@@ -809,7 +878,7 @@ struct TransactionDetailView: View {
                          }
                     }
                     
-                    if tUnionTravelDetails == nil, let loc = tx.location, !isNAMANE {
+                    if busRoute == nil, tUnionTravelDetails == nil, let loc = tx.location, !isNAMANE {
                          let isTimeOnly = loc.range(of: "^\\d{2}:\\d{2}:\\d{2}$", options: .regularExpression) != nil
                          if !isJapan || !isTimeOnly {
                              LabeledContent("Location", value: loc)

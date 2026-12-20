@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -85,6 +86,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,6 +95,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import ad.neko.cardbal.android.data.DualCurrencyBalance
+import ad.neko.cardbal.android.data.HistoryPlace
 import ad.neko.cardbal.android.data.RawRecordExplanation
 import ad.neko.cardbal.android.data.RemoteCardFaces
 import ad.neko.cardbal.android.data.SavedCardRecord
@@ -345,8 +349,9 @@ fun TransactionRow(tx: TransitTransaction, modifier: Modifier = Modifier) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
+        val route = tx.historyPlace as? HistoryPlace.BusRoute
         Row(
-            Modifier.fillMaxWidth().padding(12.dp),
+            Modifier.fillMaxWidth().padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = if (route == null) 12.dp else 0.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -357,10 +362,13 @@ fun TransactionRow(tx: TransitTransaction, modifier: Modifier = Modifier) {
                 Icon(categoryIcon(tx.category), contentDescription = null, tint = categoryColor(tx.category))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(tr(tx.type), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                tx.date?.let { Text(formatDate(it, tx.issuerTimeZone), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
-                tx.location?.let { Text(tr(it), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                tx.terminalID?.let { Text(tr(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1) }
+                Text(tr(tx.type), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    maxLines = if (route == null) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+                if (route == null) {
+                    tx.date?.let { Text(formatDate(it, tx.issuerTimeZone), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+                    tx.location?.let { Text(tr(it), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    tx.terminalID?.let { Text(tr(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1) }
+                }
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (tx.amountKnown && tx.amount != 0L) {
@@ -369,9 +377,35 @@ fun TransactionRow(tx: TransitTransaction, modifier: Modifier = Modifier) {
                 tx.balanceAfter?.let {
                     Text(tr(formatCardMoney(it, tx.currencyCode, tx.fractionDigits)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(tr("Raw"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                if (route == null) Text(tr("Raw"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
         }
+        if (route != null) {
+            // Let the fare take its full width above; long route names, dates and terminal
+            // identifiers need not compete with it on smaller screens or at large text sizes.
+            Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                tx.date?.let { Text(formatDate(it, tx.issuerTimeZone), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                BusRouteLabel(route)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tx.terminalID.orEmpty(), modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    Text(tr("Raw"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+}
+
+// Balance wrapped lines so a distinguishing trailing digit isn't left on its own.
+@Composable
+private fun BusRouteLabel(route: HistoryPlace.BusRoute) {
+    val style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading)
+    val measurer = rememberTextMeasurer()
+    val line = tr("Route %@").replace("%@", route.name)
+    val joined = "${route.city} · $line"
+    BoxWithConstraints {
+        val fits = measurer.measure(joined, style).size.width <= constraints.maxWidth
+        Text(if (fits) joined else "${route.city}\n$line", style = style)
     }
 }
 
@@ -717,8 +751,18 @@ private fun RecordRawBottomSheet(
         ) {
             item {
                 Text(tr(tx.type), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                tx.location?.let {
-                    Text(tr(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val route = tx.historyPlace as? HistoryPlace.BusRoute
+                if (route != null) {
+                    DetailTextRow("City", route.city)
+                    DetailTextRow("Route", route.name)
+                    // The sheet may be showing a 23-byte payment. Keep its linked 1E codes
+                    // inspectable here without changing the raw payment or claiming a stop.
+                    Text("${tr("Location Code")}: ${route.cityCode} ${route.locationCode}", style = MaterialTheme.typography.bodySmall)
+                    Text("${tr("Terminal ID")}: ${tx.terminalID ?: route.terminal}", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    tx.location?.let {
+                        Text(tr(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             item {

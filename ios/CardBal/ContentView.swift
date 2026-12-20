@@ -782,6 +782,7 @@ struct CardsView: View {
             // its record stay presented when the pane is removed on closing.
             .sheet(item: $transactionDetailItem) { item in
                 TransactionDetailView(tx: item.tx, cardFamily: item.cardFamily, reportCard: item.reportCard)
+                    .environment(\.historyBusRoute, TUnionBusRoutes.resolve(item.tx, on: item.reportCard))
             }
         }
     }

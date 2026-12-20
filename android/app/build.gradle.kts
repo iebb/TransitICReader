@@ -145,6 +145,7 @@ android {
     }
 
     sourceSets.getByName("main").assets.setSrcDirs(listOf(stationAssetsDirectory))
+    sourceSets.getByName("main").res.srcDir("../../data/stations/routes")
     sourceSets.getByName("test").resources.srcDir("../../tests/runtime/fixtures")
     sourceSets.getByName("test").resources.srcDir("../../data/development")
     sourceSets.getByName("test").resources.srcDir("../../data/stations")

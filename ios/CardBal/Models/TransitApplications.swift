@@ -9,6 +9,7 @@ struct TransitApplicationRecord: Codable, Hashable {
     let hex: String
 
     var identity: String { "\(kind.rawValue):\(sfi):\(hex.uppercased())" }
+    func sourceID(in applicationID: String) -> String { "\(applicationID)|\(identity)" }
     var data: Data { Data(hexString: hex) }
     var hasContent: Bool { !data.isEmpty && data.contains { $0 != 0 } }
     var isPurchase: Bool { data.count == 23 && [UInt8(0x06), 0x09].contains(data[9]) }
@@ -364,7 +365,7 @@ enum TransitApplicationHistory {
                 tx.sourceApplicationID = app.id
                 tx.sourceCardFamily = app.cardFamily
                 tx.currencyCode = tx.currencyCode ?? ICCardBrand.from(family: app.cardFamily).region.currencyCode
-                tx.sourceRecordIDs = ["\(app.id)|\(record.identity)"]
+                tx.sourceRecordIDs = [record.sourceID(in: app.id)]
                 let item = Item(app: app, record: record, transaction: tx)
                 if record.kind == .transaction { purchases.append(item) } else { trips.append(item) }
             }

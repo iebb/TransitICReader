@@ -1003,8 +1003,10 @@ struct CardHistoryList: View {
                 Text("No records found").foregroundStyle(.secondary)
                     .modifier(HistoryRowBackground(appearance: appearance))
             } else {
+                let routes = TUnionBusRoutes(on: card)
                 ForEach(sorted, id: \.stableID) { tx in
                     TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card, onOpenDetails: onOpenDetails)
+                        .environment(\.historyBusRoute, routes.resolve(tx))
                         .padding(.vertical, 4)
                         .modifier(HistoryRowBackground(appearance: appearance))
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -1030,8 +1032,10 @@ struct CardHistoryList: View {
                 Text("No records found").foregroundStyle(.secondary)
                     .modifier(HistoryRowBackground(appearance: appearance))
             } else {
+                let routes = TUnionBusRoutes(on: card)
                 ForEach(sorted, id: \.stableID) { tx in
                     TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card, onOpenDetails: onOpenDetails)
+                        .environment(\.historyBusRoute, routes.resolve(tx))
                         .padding(.vertical, 4)
                         .modifier(HistoryRowBackground(appearance: appearance))
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
