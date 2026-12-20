@@ -935,12 +935,11 @@ struct TransactionDetailView: View {
                                 Text("Overdraft Limit")
                             }
                         }
-                        LabeledContent {
-                            Text(details.cityDisplay)
-                        } label: {
-                            HStack {
-                                Text("Terminal City")
-                            }
+                        // A linked receipt already has the trip's city above. The payment's
+                        // terminal prefix remains inspectable in the raw breakdown only.
+                        if busRoute == nil {
+                            LabeledContent("Terminal City", value: details.cityDisplay)
+                                .accessibilityIdentifier("transaction.summary.terminal-city")
                         }
                     }
 
