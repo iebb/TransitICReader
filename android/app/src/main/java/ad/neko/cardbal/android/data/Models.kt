@@ -122,7 +122,11 @@ data class TransitTransaction(
     val amountIsSigned: Boolean = false,
     val amountKnown: Boolean = true,
     val recordCounter: Long? = null,
-)
+) {
+    // Outside the data-class constructor: never affects equality, hashing, or serialized records.
+    @kotlinx.serialization.Transient
+    internal var historyPlace: HistoryPlace? = null
+}
 
 data class RawRecordValue(
     val title: String,

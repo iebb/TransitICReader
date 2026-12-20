@@ -11,6 +11,31 @@ The authoritative app data comes from the
 See [Shanghai dual-application decoding](../decoding/shanghai.md) for
 application selection, balances and history reconciliation.
 
+## T-Union bus route names in History
+
+For a bus boarding, exit or trip with no matched station or terminal, History
+can show the city and **Route** instead of an unresolved stop. Only a 48-byte
+T-Union `1E` event (type `03`, `04`, `02` or `06`, subtype `02`) qualifies. The
+key is the city (bytes 32–33) and the first four hex characters of the line/stop
+field (bytes 10–11), not a terminal or the number printed on a bus. For example,
+Taiyuan `0012` means route `13`. A uniquely linked payment can show the ride's
+label; an unpaired debit cannot. Labels never identify a stop, change a saved
+ride, or supply an endpoint to a map, station report or export.
+
+The original `bus-tu.csv` files for [Shanghai](https://github.com/domosekai/tripreader-data/tree/c5584d6b8d9a39d7162b7b9781134be52db66186/Shanghai)
+and [Taiyuan](https://github.com/domosekai/tripreader-data/tree/c5584d6b8d9a39d7162b7b9781134be52db66186/Shanxi/Taiyuan)
+are by Domosekai Limited and Trip Reader data contributors, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). From the local
+`data/maintenance/tunion_tripreader_source.json` snapshot, the two apps share
+one sorted UTF-8 table of city, code and original name. It keeps the `公交`
+rows with no stations, omitting Shanghai's compound `1663`, `3455` and `4131`
+labels and all Dalian operator data. Shanghai has 337 codes and Taiyuan 172,
+representing 500 distinct city/name pairs, **not** stops or live schedules.
+
+Regenerate offline with `python3 -m tools.maintenance.stations.tunion_bus_routes`.
+Review any source, coverage or checksum change before updating the pinned table.
+The station database and its import are separate.
+
 ## Station and terminal mappings
 
 The maintenance source includes these short-form and supplement mappings:

@@ -238,8 +238,10 @@ struct SavedCardDetailView: View {
             if sorted.isEmpty {
                 Text("No records found").foregroundStyle(.secondary).font(.subheadline)
             } else {
+                let routes = TUnionBusRoutes(on: card)
                 ForEach(sorted, id: \.stableID) { tx in
                     TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card)
+                        .environment(\.historyBusRoute, routes.resolve(tx))
                         .padding(.vertical, 4)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             if let rawData = tx.rawData {
@@ -264,8 +266,10 @@ struct SavedCardDetailView: View {
             if sorted.isEmpty {
                 Text("No records found").foregroundStyle(.secondary).font(.subheadline)
             } else {
+                let routes = TUnionBusRoutes(on: card)
                 ForEach(sorted, id: \.stableID) { tx in
                     TransitTransactionRow(tx: tx, cardFamily: card.cardFamily, reportCard: card)
+                        .environment(\.historyBusRoute, routes.resolve(tx))
                         .padding(.vertical, 4)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             if let rawData = tx.rawData {

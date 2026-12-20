@@ -1,6 +1,7 @@
 # CardBal 2.8.2 for Mac
 
 - Find preset card faces by card name, city or design. In the Presets tab, you can combine words from different languages in one search.
+- For some China T-Union bus trips in Shanghai and Taiyuan, History shows the route name when the stop is unknown.
 
 Requires macOS 13 or later. A compatible external USB NFC / CCID reader is required to scan cards.
 

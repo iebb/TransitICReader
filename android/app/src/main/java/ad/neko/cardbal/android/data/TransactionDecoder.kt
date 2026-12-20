@@ -1,6 +1,7 @@
 package ad.neko.cardbal.android.data
 
 import android.content.Context
+import ad.neko.cardbal.android.R
 import ad.neko.cardbal.android.nfc.HanicaCardFormat
 import ad.neko.cardbal.android.nfc.JapaneseCardFormats
 import ad.neko.cardbal.android.nfc.KoreanCardFormat
@@ -26,15 +27,34 @@ data class CardMapData(
     val routes: List<StationRoute>,
 )
 
-class TransactionDecoder(context: Context) {
-    private val stationDb = StationDatabase.get(context)
-    private val busResolver = BusResolver.get(context)
-    private val clipperCatalog = ClipperTransitCatalog.get(context)
+/** Keep the actual history pipeline usable with in-memory lookups as well as Android's catalogs. */
+internal class ChineseHistoryLocations(
+    val city: (String) -> String?,
+    val travel: (String, String, String) -> StationDatabase.ChineseLocation?,
+    val payment: (String) -> StationDatabase.ChineseLocation?,
+    val cityUnion: (String, Instant?) -> StationDatabase.ChineseLocation?,
+    val busRoutes: TUnionBusRoutes,
+) {
+    constructor(context: Context, db: StationDatabase = StationDatabase.get(context)) : this(
+        db::tUnionCityName, db::tUnionTravel, { db.tUnionTerminal("18", it) }, db::cityUnionTerminal,
+        TUnionBusRoutes { context.resources.openRawResource(R.raw.tunion_bus_routes) },
+    )
+}
+
+class TransactionDecoder internal constructor(
+    private val chinese: ChineseHistoryLocations,
+    context: () -> Context,
+) {
+    constructor(context: Context) : this(ChineseHistoryLocations(context), { context })
+
+    private val stationDb by lazy { StationDatabase.get(context()) }
+    private val busResolver by lazy { BusResolver.get(context()) }
+    private val clipperCatalog by lazy { ClipperTransitCatalog.get(context()) }
     private val mapDataCache = object : LinkedHashMap<SavedCardRecord, CardMapData>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SavedCardRecord, CardMapData>?): Boolean = size > 64
     }
     private val modeClasses by lazy {
-        val json=JSONObject(context.assets.open("KOTRISTransportModes.json").bufferedReader().use{it.readText()})
+        val json=JSONObject(context().assets.open("KOTRISTransportModes.json").bufferedReader().use{it.readText()})
         val result=mutableMapOf<Int,String>()
         for(key in listOf("modes","supplementaryModes")) {
             val rows=json.optJSONArray(key) ?: continue
@@ -48,18 +68,42 @@ class TransactionDecoder(context: Context) {
             return ChineseHistoryMerge.reconcile(card.applications.flatMap { app ->
                 transactionsFor(card.copy(technology=app.technology,cardFamily=app.cardFamily,applications=null,
                     rawTransactions=app.records.filter{it.kind=="transaction"}.map{it.hex},
-                    rawTransitHistory=app.records.filter{it.kind=="transit"}.map{it.hex}),app).map{it.copy(sourceApplicationID=app.id)}
+                    rawTransitHistory=app.records.filter{it.kind=="transit"}.map{it.hex}),app).map { tx ->
+                    // A first-pass purchase can already carry its unique trip; the second pass
+                    // may see only the purchase. Preserve its evidence across the source copy.
+                    tx.copy(sourceApplicationID = app.id).also { it.historyPlace = tx.historyPlace }
+                }
             })
         }
         val records = mergeCardHistory(card.cardFamily, emptyList(), card.rawTransactions)
         // Decoded at most once per call, and only if a T-Union travel fare needs its neighbours.
         val regularBytes = lazy(LazyThreadSafetyMode.NONE) { records.map { it.hexToBytes() } }
         val transitBytes = lazy(LazyThreadSafetyMode.NONE) { card.rawTransitHistory.map { it.hexToBytes() } }
-        val regular = records.mapIndexedNotNull { index, raw ->
-            decode(raw, card, records, index, RawHistoryKind.Transactions, relatedContext = emptyList(), auxiliary = application?.records.orEmpty(), contextBytes = regularBytes)
+        // Flattened wallets have no record-level SFI. Otherwise require the actual source
+        // of each row, never the combined card's brand or AID.
+        fun fromUnion(aid: String): Boolean {
+            if (card.technology != "ISO7816") return false
+            if (application == null) return card.selectedAID == null || card.selectedAID.equals(aid, true)
+            return application.technology == card.technology && application.cardFamily == card.cardFamily &&
+                application.selectedAID.equals(aid, true)
         }
+        val tUnion = (card.cardFamily.equals("China T-Union", true) || card.cardFamily.equals("T-Union", true)) &&
+            fromUnion(TripReaderBackup.T_UNION_AID)
+        val cityUnion = card.cardFamily.equals("City Union", true) && fromUnion(TripReaderBackup.CITY_UNION_AID)
+        val regular = records.mapIndexedNotNull { index, raw ->
+            decode(raw, card, records, index, RawHistoryKind.Transactions, relatedContext = emptyList(),
+                auxiliary = application?.records.orEmpty(), contextBytes = regularBytes)?.apply {
+                if (currencyCode == "CNY" && !tUnion && !cityUnion) historyPlace = HistoryPlace.NoFallback
+            }
+        }
+        val travelRecords = if (tUnion) application?.records?.filter { it.kind == "transit" } else null
         val transit = card.rawTransitHistory.mapIndexedNotNull { index, raw ->
-            decode(raw, card, card.rawTransitHistory, index, RawHistoryKind.Transit, relatedContext = card.rawTransactions, auxiliary = application?.records.orEmpty(), contextBytes = transitBytes)
+            val source = travelRecords?.getOrNull(index)
+            val is1E = tUnion && (application == null || source?.sfi == 0x1e && source.hex == raw)
+            decode(raw, card, card.rawTransitHistory, index, RawHistoryKind.Transit, relatedContext = card.rawTransactions,
+                auxiliary = application?.records.orEmpty(), contextBytes = transitBytes, busRoutes = if (is1E) chinese.busRoutes else null)?.apply {
+                if (currencyCode == "CNY" && !is1E) historyPlace = HistoryPlace.NoFallback
+            }
         }
         return ChineseHistoryMerge.reconcile(regular + transit).sortedWith(
             compareByDescending<TransitTransaction> { it.date?.toEpochMilliseconds() ?: Long.MIN_VALUE }
@@ -288,6 +332,7 @@ class TransactionDecoder(context: Context) {
         relatedContext: List<String>,
         auxiliary: List<TransitApplicationRecord> = emptyList(),
         contextBytes: Lazy<List<ByteArray>> = lazy(LazyThreadSafetyMode.NONE) { context.map { it.hexToBytes() } },
+        busRoutes: TUnionBusRoutes? = null,
     ): TransitTransaction? {
         val data = raw.hexToBytes()
         if (data.isEmpty() || data.all { it == 0.toByte() }) return null
@@ -324,7 +369,7 @@ class TransactionDecoder(context: Context) {
             card.technology == "FeliCa" && data.size >= 16 -> decodeJapaneseUse(data, raw, context, index)
             card.technology == "ISO7816" && "city union" in family -> decodeTUnionPboc(data,raw,index)?.let { tx ->
                 val isPurchase=data.size==23 && (data[9]==6.toByte() || data[9]==9.toByte())
-                val station=if(isPurchase) stationDb.cityUnionTerminal(tx.terminalID.orEmpty(),tx.date) else null
+                val station=if(isPurchase) chinese.cityUnion(tx.terminalID.orEmpty(),tx.date) else null
                 val direction=if(station!=null) ChineseHistoryMerge.cityUnionDirection(data,auxiliary) else null
                 val cityName=ChineseCityCodes.cityUnionName(tx.terminalID.orEmpty().take(4))
                 val place=station?.name ?: "Terminal ${tx.terminalID.orEmpty()}"
@@ -337,9 +382,11 @@ class TransactionDecoder(context: Context) {
                 }
                 tx.copy(type=if(direction==true) "Entry" else if(direction==false) "Exit" else "City Union ${tx.type}",category=category,
                     location=cityName?.let { "$it • $place" } ?: place,entryStation=station?.name.takeIf{direction==true},exitStation=station?.name.takeIf{direction==false},
-                    entryStationCode=station?.key.takeIf{direction==true},exitStationCode=station?.key.takeIf{direction==false})
+                    entryStationCode=station?.key.takeIf{direction==true},exitStationCode=station?.key.takeIf{direction==false}).apply {
+                    if (station != null) historyPlace = HistoryPlace.NoFallback
+                }
             }
-            card.technology == "ISO7816" && ("union" in family || "china" in family) -> decodeTUnion(data, raw, index, kind, contextBytes)
+            card.technology == "ISO7816" && ("union" in family || "china" in family) -> decodeTUnion(data, raw, index, kind, contextBytes, busRoutes)
             card.technology == "ISO7816" && (family.contains("t-money") || family.contains("cashbee") || family.contains("ezl") || family=="u-money" || family=="namane" || family=="climate card") -> {
                 val mode=if(data.size==52) JapaneseCardFormats.uint(data,9,2).toInt() else null
                 val location=if(data.size==52) data.copyOfRange(5,11).joinToString(""){"%02X".format(it)} else null
@@ -506,9 +553,9 @@ class TransactionDecoder(context: Context) {
         )
     }
 
-    private fun decodeTUnion(data: ByteArray, raw: String, index: Int, kind: RawHistoryKind, context: Lazy<List<ByteArray>>): TransitTransaction? {
+    private fun decodeTUnion(data: ByteArray, raw: String, index: Int, kind: RawHistoryKind, context: Lazy<List<ByteArray>>, busRoutes: TUnionBusRoutes?): TransitTransaction? {
         return if (kind == RawHistoryKind.Transit || data.size >= 48) {
-            decodeTUnionTravel(data, raw, index, context)
+            TUnionTravelRecord.decode(data, raw, index, { context.value }, chinese.city, chinese.travel, busRoutes)
         } else {
             decodeTUnionPboc(data, raw, index)
         }
@@ -521,7 +568,7 @@ class TransactionDecoder(context: Context) {
         val date = bcdDateTime(data, dateStart = 16, timeStart = 20, zoneId = "Asia/Shanghai")
         val type = tUnionPbocType(typeByte)
         val terminal=data.copyOfRange(10,16).joinToString(""){"%02X".format(it)}
-        val station=if(typeByte==6 || typeByte==9) stationDb.tUnionTerminal("18",terminal) else null
+        val station=if(typeByte==6 || typeByte==9) chinese.payment(terminal) else null
         return TransitTransaction(
             date = date,
             time = bcdTime(data, 20),
@@ -533,11 +580,10 @@ class TransactionDecoder(context: Context) {
             currencyCode = "CNY", fractionDigits = 2, issuerTimeZone = "Asia/Shanghai",
             location = station?.name,
             rawData = raw,
-        )
+        ).apply {
+            if (station != null) historyPlace = HistoryPlace.NoFallback
+        }
     }
-
-    private fun decodeTUnionTravel(data: ByteArray, raw: String, index: Int, context: Lazy<List<ByteArray>>): TransitTransaction? =
-        TUnionTravelRecord.decode(data, raw, index, { context.value }, stationDb::tUnionCityName, stationDb::tUnionTravel)
 
     private fun packedJapaneseDate(rawDate: Int, hour: Int? = null, minute: Int? = null): Instant? {
         val year = 2000 + ((rawDate shr 9) and 0x7f)

@@ -90,7 +90,9 @@
 		B16000000000000000000004 /* ClipperUltralightDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B16000000000000000000003 /* ClipperUltralightDecoder.swift */; };
 		B16000000000000000000006 /* DESFireReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B16000000000000000000005 /* DESFireReader.swift */; };
 		B16000000000000000000008 /* ClipperTransitCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B16000000000000000000007 /* ClipperTransitCatalog.swift */; };
+		B19000000000000000000008 /* TUnionBusRoutes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B19000000000000000000007 /* TUnionBusRoutes.swift */; };
 		B1600000000000000000000A /* ClipperTransit.json in Resources */ = {isa = PBXBuildFile; fileRef = B16000000000000000000009 /* ClipperTransit.json */; };
+		B1900000000000000000000A /* tunion_bus_routes.tsv in Resources */ = {isa = PBXBuildFile; fileRef = B19000000000000000000009 /* tunion_bus_routes.tsv */; };
 		B15100000000000000000002 /* MacauPassDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15100000000000000000001 /* MacauPassDecoder.swift */; };
 		C4817D514968DA5ECF7949E1 = {isa = PBXBuildFile; fileRef = B14000000000000000000001; };
 		C82FE69FA918CA8858D60178 = {isa = PBXBuildFile; fileRef = B13000000000000000000003; };
@@ -253,7 +255,9 @@
 		B16000000000000000000003 /* ClipperUltralightDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipperUltralightDecoder.swift; sourceTree = "<group>"; };
 		B16000000000000000000005 /* DESFireReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NFC/DESFireReader.swift; sourceTree = "<group>"; };
 		B16000000000000000000007 /* ClipperTransitCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Helpers/ClipperTransitCatalog.swift; sourceTree = "<group>"; };
+		B19000000000000000000007 /* TUnionBusRoutes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Helpers/TUnionBusRoutes.swift; sourceTree = "<group>"; };
 		B16000000000000000000009 /* ClipperTransit.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = data/stations/ClipperTransit.json; sourceTree = "SOURCE_ROOT"; };
+		B19000000000000000000009 /* tunion_bus_routes.tsv */ = {isa = PBXFileReference; lastKnownFileType = text; path = data/stations/routes/raw/tunion_bus_routes.tsv; sourceTree = "SOURCE_ROOT"; };
 		B15100000000000000000001 /* MacauPassDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacauPassDecoder.swift; sourceTree = "<group>"; };
 		0697F9CE57F37CF2EA379911 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ios/CardBal/Models/ScanResultField.swift; sourceTree = SOURCE_ROOT; };
 		BA3775DBB73266437A5F224A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ios/CardBal/NFC/CardReadPolicy.swift; sourceTree = SOURCE_ROOT; };
@@ -452,7 +456,9 @@
 				B14000000000000000000001 /* SingaporeTransitCatalog.swift */,
 				B14000000000000000000003 /* SingaporeTransit.json */,
 				B16000000000000000000009 /* ClipperTransit.json */,
+				B19000000000000000000009 /* tunion_bus_routes.tsv */,
 				B16000000000000000000007 /* ClipperTransitCatalog.swift */,
+				B19000000000000000000007 /* TUnionBusRoutes.swift */,
 				B16000000000000000000005 /* DESFireReader.swift */,
 				A00000000000000000000002 /* ContentView.swift */,
 				A00000000000000000000004 /* Assets.xcassets */,
@@ -619,6 +625,7 @@
 			files = (
 				B14000000000000000000004 /* SingaporeTransit.json in Resources */,
 				B1600000000000000000000A /* ClipperTransit.json in Resources */,
+				B1900000000000000000000A /* tunion_bus_routes.tsv in Resources */,
 				A00000000000000000000015 /* Assets.xcassets/AppIcon.icon in Resources */,
 				A00000000000000000000014 /* Assets.xcassets in Resources */,
 				0A9B9E8A6B5A4A8E9F001001 /* InfoPlist.strings in Resources */,
@@ -665,6 +672,7 @@
                 0965B199C24B4FE0823CA193 /* ChineseLocalProtocol.swift in Sources */,
 				B15100000000000000000002 /* MacauPassDecoder.swift in Sources */,
 				B16000000000000000000008 /* ClipperTransitCatalog.swift in Sources */,
+				B19000000000000000000008 /* TUnionBusRoutes.swift in Sources */,
 				B16000000000000000000006 /* DESFireReader.swift in Sources */,
 				B16000000000000000000004 /* ClipperUltralightDecoder.swift in Sources */,
 				B16000000000000000000002 /* ClipperDecoder.swift in Sources */,

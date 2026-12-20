@@ -22,7 +22,7 @@ there as pull requests with a source.
 | --- | --- | --- |
 | Japanese stations, lines and rail geometry | [station_database](https://github.com/Seo-4d696b75/station_database) by Seo-4d696b75 | CC BY-SA 4.0 |
 | Japanese FeliCa station and bus codes | CardBal code registries | No upstream grant recorded |
-| T-Union and Shanghai City Union stations, lines and gates | [Trip Reader / 读卡识途 data](https://github.com/domosekai/tripreader-data), Domosekai Limited and contributors | CC BY 4.0 |
+| T-Union and Shanghai City Union stations, lines and gates; [Shanghai and Taiyuan bus route names](../data/tripreader.md#t-union-bus-route-names-in-history) | [Trip Reader / 读卡识途 data](https://github.com/domosekai/tripreader-data), Domosekai Limited and contributors | CC BY 4.0 |
 | China and Korea coordinates, names and map references | [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) | ODbL 1.0 |
 | Korean station codes and names | KORAIL KOTRIS, MOLIT, Seoul Metropolitan Government, Busan BIMS, KRIC and Daegu Transportation Corporation | Publisher terms; Seoul data is KOGL Type 1 |
 | Supplementary Korean names | [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) | CC0 1.0 |

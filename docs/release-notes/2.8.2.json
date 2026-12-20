@@ -1,6 +1,6 @@
 {
-  "en-GB": "• Find preset card faces by card name, city or design.",
-  "ja": "• カード名、都市名、デザイン名で券面のプリセットを検索できるようになりました。",
-  "ko": "• 카드 이름, 도시 또는 디자인으로 카드 앞면 프리셋을 검색할 수 있습니다.",
-  "zh-Hans": "• 可按卡名、城市或卡面名称搜索预设卡面。"
+  "en-GB": "• Find preset card faces by card name, city or design.\n• For some China T-Union bus trips in Shanghai and Taiyuan, History shows the route name when the stop is unknown.",
+  "ja": "• カード名、都市名、デザイン名で券面のプリセットを検索できるようになりました。\n• 上海と太原の一部のバスでは、バス停を特定できない場合に中国交通聯合カードの利用履歴に路線名を表示します。",
+  "ko": "• 카드 이름, 도시 또는 디자인으로 카드 앞면 프리셋을 검색할 수 있습니다.\n• 중국 교통연합 카드로 상하이와 타이위안에서 이용한 일부 버스의 경우, 정류장을 알 수 없을 때 이용 내역에 노선명이 표시됩니다.",
+  "zh-Hans": "• 可按卡名、城市或卡面名称搜索预设卡面。\n• 对于上海和太原的部分公交行程，交通联合卡交易记录会在无法识别站点时显示线路名称。"
 }
