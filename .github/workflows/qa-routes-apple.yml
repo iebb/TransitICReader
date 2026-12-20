@@ -1,0 +1,49 @@
+name: T-Union routes on iPhone
+
+on:
+  push:
+    branches: [ci/cardbal-routes-7009]
+    paths:
+      - '.github/workflows/qa-routes-apple.yml'
+      - 'tools/qa-routes-apple/**'
+      - 'ios/CardBal/**'
+      - 'data/stations/routes/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-routes-apple-7009
+  cancel-in-progress: false
+
+jobs:
+  history:
+    if: github.event.deleted == false
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /ios/CardBal/**/*.swift
+            /ios/CardBal/Resources/en.lproj/Localizable.strings
+            /ios/CardBal/Resources/TUnionCityCodes.json
+            /ios/CardBal/Resources/TUnionLineStations.json
+            /ios/CardBal/Resources/cardbal_transit.sqlite
+            /data/stations/routes/raw/tunion_bus_routes.tsv
+            /tools/qa-routes-apple/
+      - name: Check saved bus trips, narrow large-text rows and linked payment details
+        run: |
+          xcodebuild -version
+          python3 tools/qa-routes-apple/simulator.py
+      - name: Upload only the curated iPhone captures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apple-routes-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/routes-7009/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 1
