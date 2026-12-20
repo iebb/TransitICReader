@@ -81,10 +81,19 @@ try:
         'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO',
     ], timeout=1080)
 finally:
-    for action in ('shutdown', 'delete'):
-        subprocess.run(['xcrun', 'simctl', action, udid], timeout=30)
-    if (result / 'Info.plist').is_file():
-        screenshots()
+    try:
+        if (result / 'Info.plist').is_file():
+            screenshots()
+    finally:
+        for action in ('shutdown', 'delete'):
+            try:
+                subprocess.run(['xcrun', 'simctl', action, udid], timeout=150, check=True)
+            except subprocess.TimeoutExpired:
+                # The request can still complete in CoreSimulator after the CLI timed out.
+                devices = json.loads(simctl('list', 'devices', '-j'))['devices']
+                state = next((d['state'] for group in devices.values() for d in group if d['udid'] == udid), None)
+                if state is not None and (action == 'delete' or state != 'Shutdown'):
+                    subprocess.run(['xcrun', 'simctl', action, udid], timeout=90, check=True)
 
 if not result.is_dir():
     raise SystemExit('Missing XCTest result bundle')
