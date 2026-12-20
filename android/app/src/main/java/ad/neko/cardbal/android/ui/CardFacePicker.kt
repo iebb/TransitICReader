@@ -371,7 +371,7 @@ private fun ColumnScope.CardFacePresets(
         singleLine = true,
         shape = MaterialTheme.shapes.medium,
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-        placeholder = { Text(tr("Card name, city or design"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        placeholder = { Text(tr("Card name, city or design")) },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(

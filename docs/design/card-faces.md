@@ -47,7 +47,9 @@ available on the device, including bundled preset names. It does not search
 card numbers, saved photos, file names or the details of a saved card.
 
 Filtering hides the color option and empty groups without changing the selected
-face. Clearing the field restores the original choices in their original order.
+face. A result with a design name uses that name even for the default variant:
+`Octopus adult` distinguishes Standard Adult from With text: Standard Adult.
+Clearing the field restores the original choices, titles and order.
 Return dismisses the keyboard without choosing a design. Switching to Gallery
 or Take a Photo hides search but keeps the query until the sheet closes or the
 card changes. The query is not sent to a server or saved with the wallet.
