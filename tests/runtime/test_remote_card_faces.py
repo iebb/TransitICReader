@@ -215,8 +215,9 @@ let json = """
 {"schemaVersion":2,"cards":[
  {"id":"hk/hiddenid","name":{"en":"Octopus","zh":"八達通"},"city":{"zh":"香港","en":"Hong Kong"},
   "match":{"families":["hiddenfamily"],"cardPrefixes":["7890"],"serialPrefixes":["hiddenprefix"],"cityUnionCodes":["9876"]},
-  "designs":[{"id":"default","name":{"en":"Adult"},"file":"hiddenfile.png","sha256":"hiddenhash","bytes":123},
-             {"id":"youth","name":{"en":"Child","zh":"小童"},"file":"b.png","sha256":"bb","bytes":1}]},
+  "designs":[{"id":"default","name":{"en":"Standard Adult"},"file":"hiddenfile.png","sha256":"hiddenhash","bytes":123},
+             {"id":"youth","name":{"en":"Child","zh":"小童"},"file":"b.png","sha256":"bb","bytes":1},
+             {"id":"text","name":{"en":"With text: Standard Adult"},"file":"g.png","sha256":"gg","bytes":1}]},
  {"id":"jp/peer","name":{"en":"Visitor"},"city":{"en":"Tokyo"},"match":{},
   "designs":[{"id":"default","file":"c.png","sha256":"cc","bytes":1}]},
  {"id":"jp/suica","name":{"en":"Suica","ja":"スイカ"},"city":{"en":"Tokyo","ja":"東京"},
@@ -265,7 +266,12 @@ precondition(wallet.search(" 桜\u{3000}ＳＵＩＣＡ\u{00a0}東京\t").matche
 precondition(wallet.search("スイカ cafe\u{301}").matched == spring.matched)
 precondition(wallet.search("suica green").matched.map(\.design.id) == ["default"])
 precondition(wallet.search("香港 child").others.map(\.design.id) == ["youth"])
-precondition(wallet.search("八達通").others.map(\.design.id) == ["default", "youth"])
+precondition(wallet.search("八達通").others.map(\.design.id) == ["default", "youth", "text"])
+let adults = wallet.search("Octopus adult")
+precondition(adults.others.map { $0.title(searching: !adults.showsColor, languages: ["en"]) } ==
+             ["Standard Adult", "With text: Standard Adult"])
+precondition(wallet.search("  ").others.first?.title(languages: ["en"]) == "Hong Kong")
+precondition(wallet.search("Visitor").matched.first?.title(searching: true, languages: ["en"]) == "Tokyo")
 let korean = wallet.search("티머니").others
 precondition(korean.map(\.card.id) == ["kr/tmoney"] && wallet.search("t-money カ\u{3099}").others == korean)
 precondition(wallet.search("티머니".decomposedStringWithCanonicalMapping).others == korean)

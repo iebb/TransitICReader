@@ -779,16 +779,27 @@ private struct CardFacePickerSheet: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("Search presets", text: $searchText, prompt: Text("Card name, city or design"))
-                .textFieldStyle(.plain)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($searchFocused)
-                .submitLabel(.search)
-                .onSubmit { searchFocused = false }
-                .accessibilityLabel("Search presets")
-                .accessibilityIdentifier("card-face.search")
-                .padding(.vertical, 8)
+            ZStack(alignment: .leading) {
+                if searchText.isEmpty {
+                    Text("Card name, city or design")
+                        .foregroundStyle(Color(uiColor: .placeholderText))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                TextField("", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($searchFocused)
+                    .submitLabel(.search)
+                    .onSubmit { searchFocused = false }
+                    .accessibilityLabel("Search presets")
+                    .accessibilityIdentifier("card-face.search")
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+            .onTapGesture { searchFocused = true }
             if !searchText.isEmpty {
                 Button { searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -832,13 +843,13 @@ private struct CardFacePickerSheet: View {
             }
             if !results.matched.isEmpty {
                 Text("For This Card").font(.headline).accessibilityAddTraits(.isHeader)
-                remoteGrid(results.matched, card: card)
+                remoteGrid(results.matched, card: card, searching: !results.showsColor)
             }
             if !results.others.isEmpty || !results.bundled.isEmpty {
                 Text(entries.matched.isEmpty ? "Presets" : "Other Presets")
                     .font(.headline).accessibilityAddTraits(.isHeader)
                 if !results.bundled.isEmpty { bundledGrid(results.bundled, card: card) }
-                if !results.others.isEmpty { remoteGrid(results.others, card: card) }
+                if !results.others.isEmpty { remoteGrid(results.others, card: card, searching: !results.showsColor) }
             }
             if let reason = results.emptyReason {
                 emptyMessage(reason)
@@ -869,10 +880,10 @@ private struct CardFacePickerSheet: View {
         }
     }
 
-    private func remoteGrid(_ entries: [RemoteFaceManifest.Entry], card: SavedCardRecord) -> some View {
+    private func remoteGrid(_ entries: [RemoteFaceManifest.Entry], card: SavedCardRecord, searching: Bool) -> some View {
         LazyVGrid(columns: columns, spacing: 16) {
             ForEach(entries) { entry in
-                tile(Text(verbatim: entry.title()), selected: card.finalIsUsingImage &&
+                tile(Text(verbatim: entry.title(searching: searching)), selected: card.finalIsUsingImage &&
                      entry.token == card.faceImageFileName.flatMap(RemoteFaceManifest.publishedToken(for:))) {
                     store.applyRemoteFace(entry.token, to: card.id)
                 } face: {
@@ -951,7 +962,7 @@ private struct CardFacePickerSheet: View {
                     .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 3))
                 title.font(.caption.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
-                    .lineLimit(2).frame(height: 34, alignment: .top)
+                    .lineLimit(2).frame(minHeight: 34, alignment: .top)
             }
             .contentShape(Rectangle())
         }

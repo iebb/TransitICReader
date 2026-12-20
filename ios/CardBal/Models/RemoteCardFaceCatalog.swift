@@ -276,10 +276,10 @@ extension RemoteFaceManifest.Entry {
         return labels
     }
 
-    /// A short tile title: the design name for alternates, otherwise the city
-    /// for Chinese cards and the card name elsewhere.
-    func title(languages: [String] = Locale.preferredLanguages) -> String {
-        let names = design.id == "default" ? nil : design.name
+    /// When searching, distinguish even a default design from the other
+    /// matches. Browsing retains the familiar city/card title for defaults.
+    func title(searching: Bool = false, languages: [String] = Locale.preferredLanguages) -> String {
+        let names = searching || design.id != "default" ? design.name : nil
         return Self.localized(names, languages: languages)
             ?? Self.localized(card.city, languages: languages)
             ?? Self.localized(card.name, languages: languages)
