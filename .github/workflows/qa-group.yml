@@ -1,0 +1,164 @@
+name: CardBal combined offline check
+on:
+  push:
+    branches: [ci/cardbal-group-7009]
+permissions:
+  contents: read
+jobs:
+  apple:
+    if: github.event.deleted == false
+    runs-on: xcode-27
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [ios, catalyst, tests]
+    name: ${{ matrix.lane }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/development/
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Prepare pinned resources
+        run: |
+          python3 -m tools.stations.build --source csv --target all --no-sync-android
+          python3 tools/octopus_config.py --output ios/CardBal/Resources/OctopusEnquiryConfig.plist
+      - name: Check catalogs, draft and production Swift tests
+        if: matrix.lane == 'tests'
+        run: |
+          python3 tools/localization.py --check
+          python3 - <<'PY'
+          import json, pathlib
+          base = pathlib.Path('docs/release-notes')
+          notes = json.loads((base / '2.8.2.json').read_text())
+          assert set(notes) == {'en-GB','ja','ko','zh-Hans'} and len(notes['en-GB']) <= 500
+          assert all(len(s.splitlines()) == 2 and all(l.startswith('• ') for l in s.splitlines()) for s in notes.values())
+          assert 'CardBal-2.8.2-macOS.zip' in (base / 'macos-2.8.2.md').read_text()
+          PY
+          python3 -m unittest -v tests.runtime.test_remote_card_faces tests.maintenance.stations.test_tunion_bus_routes tests.runtime.test_tunion_station_runtime tests.runtime.test_dual_applications tests.runtime.test_localization
+          python3 -m unittest -v tests.runtime.test_tunion_bus_routes
+          python3 -m tools.qa-group.snapshot
+      - name: Build iPhone and iPad app without signing or test injections
+        if: matrix.lane == 'ios'
+        run: |
+          xcodebuild -quiet -project CardBal.xcodeproj -scheme CardBal -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/Derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          app="$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator/CardBal.app"
+          test -s "$app/CardBal"
+          test -s "$app/cardbal_transit.sqlite"
+          cmp data/stations/routes/raw/tunion_bus_routes.tsv "$app/tunion_bus_routes.tsv"
+          for lang in en ja ko zh-Hans; do test -s "$app/$lang.lproj/Localizable.strings"; done
+      - name: Check unsigned Mac app for Intel and Apple silicon
+        if: matrix.lane == 'catalyst'
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -project CardBal.xcodeproj -scheme CardBal -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -archivePath "$RUNNER_TEMP/CardBal.xcarchive" -derivedDataPath "$RUNNER_TEMP/Derived" archive \
+            ENABLE_HARDENED_RUNTIME=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            ONLY_ACTIVE_ARCH=NO 'ARCHS=arm64 x86_64'
+          app="$RUNNER_TEMP/CardBal.xcarchive/Products/Applications/CardBal.app/Contents"
+          test -s "$app/MacOS/CardBal"
+          archs=$(xcrun lipo -archs "$app/MacOS/CardBal")
+          echo "Mac architectures: $archs"
+          for arch in arm64 x86_64; do [[ " $archs " == *" $arch "* ]] || exit 1; done
+          test -s "$app/Resources/cardbal_transit.sqlite"
+          cmp data/stations/routes/raw/tunion_bus_routes.tsv "$app/Resources/tunion_bus_routes.tsv"
+          for lang in en ja ko zh-Hans; do test -s "$app/Resources/$lang.lproj/Localizable.strings"; done
+  jvm:
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/development/
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-read-only: true
+          add-job-summary: never
+
+      - name: Prepare offline catalog test in the ephemeral unit test directory
+        run: python3 tools/qa-group/android.py
+      - name: Check localization
+        run: python3 tools/localization.py --check
+
+      # preBuild fetches the pinned Git station catalog and builds the assets once.
+      - name: Run synthetic JVM tests on all variants and assemble debug and unsigned release
+        working-directory: android
+        timeout-minutes: 30
+        run: |
+          # The test resource set normally includes development wallets. Keep them out of both
+          # checkouts and omit only the three test methods that explicitly require those files.
+          test ! -d ../data/development
+          cat > "$RUNNER_TEMP/synthetic.gradle" <<'GRADLE'
+          allprojects {
+              tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                  filter {
+                      excludeTestsMatching 'ad.neko.cardbal.android.data.DevelopmentSamplesTest'
+                      excludeTestsMatching 'ad.neko.cardbal.android.nfc.JapaneseGateHistoryTest.sampleWalletsHideOnlyTheirUndated10cbRecords'
+                  }
+              }
+          }
+          GRADLE
+          ./gradlew --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/synthetic.gradle" \
+            :app:test :app:assembleDebug :app:assembleRelease 2>&1 | \
+            grep -Eo '^> Task :app:[[:alnum:]]+( FAILED)?|[[:alnum:]_]+\.kt:[0-9]+:[0-9]+[^[:cntrl:]]*|[[:alnum:]_.]+Test > [[:alnum:]_]+ FAILED|^BUILD (SUCCESSFUL|FAILED)'
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+
+          python3 - <<'PY'
+          import pathlib, zipfile
+          expected = pathlib.Path('../data/stations/routes/raw/tunion_bus_routes.tsv').read_bytes()
+          for apk in ['debug/app-debug.apk', 'release/app-release-unsigned.apk']:
+              with zipfile.ZipFile(pathlib.Path('app/build/outputs/apk', apk)) as archive:
+                  assert any(i.file_size == len(expected) and archive.read(i) == expected for i in archive.infolist()), apk
+                  print(f'{apk}: 509 route codes in the packaged offline table, identical to Apple source')
+          PY
+          cd app/build
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          summary = ['Localization, debug APK and unsigned release: passed']
+          for variant in ('Debug', 'Release', 'MinifiedCheck'):
+              task = f'test{variant}UnitTest'
+              suites = [ET.parse(p).getroot() for p in Path('test-results', task).glob('TEST-*.xml')]
+              if not all(any(s.get('name', '').endswith(suffix) for s in suites) for suffix in ('.TUnionTravelRecordTest', '.TUnionBusRoutesTest', '.CardFacePickerTest', '.CatalogSnapshotTest')):
+                  raise SystemExit(f'Missing bus travel JVM suite for {task}')
+              tests = sum(int(s.get('tests')) for s in suites)
+              skipped = sum(int(s.get('skipped', 0)) for s in suites)
+              failed = sum(int(s.get(key, 0)) for s in suites for key in ('errors', 'failures'))
+              if failed or tests <= skipped:
+                  raise SystemExit(f'Failed or empty JVM test run for {task}')
+              summary.append(f'{task}: {tests - skipped} passed, {skipped} skipped')
+
+          print(*summary, sep='\n')
+          PY
