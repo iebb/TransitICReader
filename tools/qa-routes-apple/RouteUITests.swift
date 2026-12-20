@@ -83,6 +83,7 @@ final class RouteUITests: XCTestCase {
         let cityField = detailField("City", containing: city)
         let routeField = detailField("Route", containing: route)
         XCTAssertLessThanOrEqual(cityField.frame.maxY, routeField.frame.minY)
+        XCTAssertFalse(app.descendants(matching: .any)["transaction.summary.terminal-city"].exists)
         try capture(name, through: routeField)
     }
 

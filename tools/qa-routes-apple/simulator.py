@@ -31,6 +31,9 @@ def prepare():
     for path in source.rglob('*.swift'):
         if path.name not in ('CardBalApp.swift', 'AirCrashReports.swift'):
             shutil.copy(path, host)
+    detail = (host / 'NFCUtils.swift').read_text()
+    assert 'if busRoute == nil {\n                            LabeledContent("Terminal City"' in detail
+    assert 'DetailRawRow(title: "Terminal City", value: details.cityDisplay, hex: details.cityID' in detail
     resources = source / 'Resources'
     shutil.copy(resources / 'en.lproj/Localizable.strings', host / 'en.lproj')
     for name in ('TUnionCityCodes.json', 'TUnionLineStations.json'):
