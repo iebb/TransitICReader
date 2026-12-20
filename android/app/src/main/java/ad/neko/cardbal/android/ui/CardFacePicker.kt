@@ -372,8 +372,8 @@ private fun ColumnScope.CardFacePresets(
         shape = MaterialTheme.shapes.medium,
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         placeholder = { Text(tr("Card name, city or design")) },
-        trailingIcon = {
-            if (query.isNotEmpty()) {
+        trailingIcon = if (query.isEmpty()) null else {
+            {
                 IconButton(
                     onClick = { updateQuery("") }, enabled = enabled, modifier = Modifier.testTag("card-face.search.clear"),
                 ) {
