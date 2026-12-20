@@ -80,8 +80,13 @@ class TripReaderSourceTests(unittest.TestCase):
             rows = connection.execute(
                 "SELECT terminal_prefix, station_key, source_json FROM cityunion_terminal_prefixes WHERE city_id='2000'"
             ).fetchall()
-            self.assertEqual(len(rows), 614)
-            self.assertEqual(sum(key is not None for _, key, _ in rows), 577)
+            self.assertEqual(len(rows), 617 if compact else 614)
+            self.assertEqual(sum(key is not None for _, key, _ in rows), 580 if compact else 577)
+            if compact:
+                links = {prefix: key for prefix, key, _ in rows}
+                self.assertEqual(links["200030300106"], "2900050500000119")
+                self.assertEqual(links["200030300244"], "2900050600000119")
+                self.assertEqual(links["200030300248"], "2900050600000119")
             for prefix, key, metadata in rows:
                 self.assertEqual(json.loads(metadata), {} if compact else payload["city_union_stations"][prefix])
                 if key:
