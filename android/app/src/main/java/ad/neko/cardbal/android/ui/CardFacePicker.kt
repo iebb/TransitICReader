@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,10 +26,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
@@ -36,6 +41,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -45,6 +51,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
@@ -67,17 +74,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import ad.neko.cardbal.android.data.CardFaceChoice
 import ad.neko.cardbal.android.data.CardFacePhotoImporter
+import ad.neko.cardbal.android.data.CardFacePickerSections
+import ad.neko.cardbal.android.data.PresetNameSource
 import ad.neko.cardbal.android.data.RemoteCardFaces
 import ad.neko.cardbal.android.data.RemoteFaceManifest
 import ad.neko.cardbal.android.data.SavedCardRecord
@@ -179,7 +198,11 @@ fun CardFacePicker(card: SavedCardRecord, onSelectFace: (String?) -> Unit, modif
     }
     if (!showSheet) return
 
-    LaunchedEffect(card.id) { faces.refreshIfNeeded(force = true) }
+    var refreshing by remember(card.id) { mutableStateOf(true) }
+    LaunchedEffect(card.id) {
+        faces.refreshIfNeeded(force = true)
+        refreshing = false
+    }
 
     ModalBottomSheet(
         onDismissRequest = { if (!busy) showSheet = false },
@@ -189,16 +212,33 @@ fun CardFacePicker(card: SavedCardRecord, onSelectFace: (String?) -> Unit, modif
         ),
         sheetGesturesEnabled = !busy,
     ) {
+        // Sheet-local, not saveable: keep text across tabs, never across cards or presentations.
+        var query by remember(card.id) { mutableStateOf("") }
+        val focusManager = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        fun finishEditing() {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+
         Column(Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp * .85f)) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("Card Face"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                IconButton(onClick = { showSheet = false }, enabled = !busy) {
+                IconButton(onClick = { finishEditing(); showSheet = false }, enabled = !busy) {
                     Icon(Icons.Filled.Close, contentDescription = tr("Close"))
                 }
             }
             PrimaryTabRow(selectedTabIndex = tab) {
                 listOf("Presets", "Gallery", "Take a Photo").forEachIndexed { index, label ->
-                    Tab(selected = tab == index, onClick = { tab = index; message = null }, enabled = !busy) {
+                    Tab(
+                        selected = tab == index,
+                        onClick = {
+                            if (tab == 0 && index != tab) finishEditing()
+                            tab = index
+                            message = null
+                        },
+                        enabled = !busy,
+                    ) {
                         Text(tr(label), modifier = Modifier.padding(vertical = 14.dp, horizontal = 4.dp),
                             style = MaterialTheme.typography.labelLarge)
                     }
@@ -216,39 +256,20 @@ fun CardFacePicker(card: SavedCardRecord, onSelectFace: (String?) -> Unit, modif
                 )
             }
             when (tab) {
-                0 -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(140.dp),
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).selectableGroup(),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item(key = "color", span = { GridItemSpan(maxLineSpan) }) {
-                        FilterChip(
-                            selected = sections.color.selected,
-                            onClick = { selectFace(null); showSheet = false },
-                            enabled = !busy,
-                            label = { Text(tr("Card Color")) },
-                            leadingIcon = { Icon(Icons.Filled.Palette, contentDescription = null) },
-                        )
-                    }
-                    if (sections.matching.isNotEmpty()) {
-                        item(key = "matching", span = { GridItemSpan(maxLineSpan) }) {
-                            Text(tr("For This Card"), style = MaterialTheme.typography.titleSmall)
-                        }
-                        items(sections.matching, key = { checkNotNull(it.fileName) }) { choice ->
-                            CardFaceOption(card, choice, enabled = !busy, onClick = { selectFace(choice.fileName); showSheet = false })
-                        }
-                    }
-                    if (sections.otherPresets.isNotEmpty()) {
-                        item(key = "others", span = { GridItemSpan(maxLineSpan) }) {
-                            Text(tr("Other Presets"), style = MaterialTheme.typography.titleSmall)
-                        }
-                        items(sections.otherPresets, key = { checkNotNull(it.fileName) }) { choice ->
-                            CardFaceOption(card, choice, enabled = !busy, onClick = { selectFace(choice.fileName); showSheet = false })
-                        }
-                    }
-                }
+                0 -> CardFacePresets(
+                    card = card,
+                    sections = sections,
+                    refreshing = refreshing,
+                    enabled = !busy,
+                    query = query,
+                    onQueryChange = { query = it },
+                    onSubmit = ::finishEditing,
+                    onSelect = { fileName ->
+                        finishEditing()
+                        selectFace(fileName)
+                        showSheet = false
+                    },
+                )
                 1 -> {
                     Button(
                         onClick = {
@@ -323,11 +344,109 @@ fun CardFacePicker(card: SavedCardRecord, onSelectFace: (String?) -> Unit, modif
 }
 
 @Composable
+private fun ColumnScope.CardFacePresets(
+    card: SavedCardRecord,
+    sections: CardFacePickerSections,
+    refreshing: Boolean,
+    enabled: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onSelect: (String?) -> Unit,
+) {
+    val results = remember(sections, query) { sections.presetsFor(query) }
+    val gridState = rememberLazyGridState()
+    fun updateQuery(value: String) {
+        onQueryChange(value)
+        gridState.requestScrollToItem(0)
+    }
+
+    val searchLabel = tr("Search presets")
+    OutlinedTextField(
+        value = query,
+        onValueChange = ::updateQuery,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp)
+            .testTag("card-face.search").semantics { contentDescription = searchLabel },
+        singleLine = true,
+        shape = MaterialTheme.shapes.medium,
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        placeholder = { Text(tr("Card name, city or design"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { updateQuery("") }, enabled = enabled, modifier = Modifier.testTag("card-face.search.clear"),
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = tr("Clear search"))
+                }
+            }
+        },
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onSubmit() }, onDone = { onSubmit() }),
+    )
+
+    // Keep the field stationary even when filtering leaves only a single row or a status message.
+    LazyVerticalGrid(
+        state = gridState,
+        columns = GridCells.Adaptive(140.dp),
+        modifier = Modifier.fillMaxWidth().weight(1f).imePadding().selectableGroup(),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (results.isEmpty) {
+            item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                val status = when (sections.presetNameSource) {
+                    PresetNameSource.CATALOG -> tr("No matching presets")
+                    PresetNameSource.DEVICE -> tr("No matches in the presets on this device.")
+                    PresetNameSource.NONE -> if (refreshing) tr("Loading presets…") else tr("Presets unavailable")
+                }
+                Text(
+                    status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("card-face.search.empty").semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+        results.color?.let { color ->
+            item(key = "color", span = { GridItemSpan(maxLineSpan) }) {
+                FilterChip(
+                    selected = color.selected,
+                    onClick = { onSelect(null) },
+                    enabled = enabled,
+                    label = { Text(tr("Card Color")) },
+                    leadingIcon = { Icon(Icons.Filled.Palette, contentDescription = null) },
+                )
+            }
+        }
+        fun group(key: String, title: String, choices: List<CardFaceChoice>) {
+            if (choices.isEmpty()) return
+            item(key = key, span = { GridItemSpan(maxLineSpan) }) {
+                Text(tr(title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+            }
+            items(choices, key = { checkNotNull(it.fileName) }) { choice ->
+                CardFaceOption(card, choice, enabled, onClick = { onSelect(choice.fileName) })
+            }
+        }
+        group("matching", "For This Card", results.matching)
+        group("others", "Other Presets", results.otherPresets)
+    }
+}
+
+@Composable
 private fun CardFaceOption(card: SavedCardRecord, choice: CardFaceChoice, enabled: Boolean, onClick: () -> Unit) {
     val context = LocalContext.current
     val language = LocalConfiguration.current.locales[0].language
     val preview = remember(card, choice.fileName) { card.withFaceChoice(choice.fileName) }
-    val remoteImage = rememberRemoteFace(preview)
+    val token = choice.entry?.token ?: choice.fileName?.let(RemoteFaceManifest::publishedToken)
+    val remoteImage = if (token != null && choice.entry == null) {
+        // Reappearing unlisted presets must not trigger a missing-token manifest refresh.
+        val cached by produceState<ImageBitmap?>(null, token) {
+            value = withContext(Dispatchers.IO) { RemoteCardFaces.get(context).cachedFace(token)?.asImageBitmap() }
+        }
+        cached
+    } else {
+        rememberRemoteFace(preview)
+    }
     val importedImage by produceState<ImageBitmap?>(null, choice.fileName) {
         value = withContext(Dispatchers.IO) { importedFaceImageFor(context, choice.fileName, maxDimension = 400) }
     }
@@ -342,11 +461,12 @@ private fun CardFaceOption(card: SavedCardRecord, choice: CardFaceChoice, enable
                 ?: entry.card.name.localizedName(language)
                 ?: entry.card.id
         }
-        RemoteFaceManifest.publishedToken(choice.fileName) != null -> tr("Image")
+        token != null -> choice.offlineName.localizedName(language) ?: tr("Image")
         else -> tr("Photo")
     }
+    val tile = if (token != null) Modifier.testTag("card-face.preset.$token") else Modifier
     Surface(
-        modifier = Modifier.fillMaxWidth().selectable(choice.selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
+        modifier = tile.fillMaxWidth().selectable(choice.selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
         shape = RoundedCornerShape(8.dp),
         border = BorderStroke(
             if (choice.selected) 2.dp else 1.dp,

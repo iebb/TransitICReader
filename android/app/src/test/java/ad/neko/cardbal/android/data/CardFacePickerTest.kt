@@ -5,20 +5,21 @@ import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CardFacePickerTest {
-    private fun design(id: String, bundledAsset: String? = null) = RemoteFaceManifest.Design(
-        id = id, bundledAsset = bundledAsset, file = "$id.png", sha256 = "aa", bytes = 1,
-    )
+    private fun design(id: String, bundledAsset: String? = null, name: Map<String, String>? = null) =
+        RemoteFaceManifest.Design(id = id, name = name, bundledAsset = bundledAsset, file = "$id.png", sha256 = "aa", bytes = 1)
 
     private fun face(
         id: String,
         match: RemoteFaceManifest.Match = RemoteFaceManifest.Match(),
         city: Map<String, String>? = null,
         designs: List<RemoteFaceManifest.Design> = listOf(design("default")),
-    ) = RemoteFaceManifest.Card(id = id, match = match, city = city, designs = designs)
+        name: Map<String, String> = emptyMap(),
+    ) = RemoteFaceManifest.Card(id = id, name = name, match = match, city = city, designs = designs)
 
     private val manifest = RemoteFaceManifest(
         schemaVersion = 2,
@@ -73,6 +74,128 @@ class CardFacePickerTest {
     private val shanghaiTokens = listOf("default", "no-text", "commemorative")
         .map { RemoteFaceManifest.token("cn/2900", it) }
     private val peerTokens = listOf("blue", "default").map { RemoteFaceManifest.token("cn/city-peer", it) }
+
+    private val searchable = RemoteFaceManifest(
+        schemaVersion = 2,
+        cards = listOf(
+            face("hk/ferry", city = mapOf("zh" to "香港"), name = mapOf("en" to "Standard Ferry")),
+            face(
+                "jp/suica", name = mapOf("en" to "Suica"), city = mapOf("ja" to "東京", "en" to "Tokyo"),
+                designs = listOf(
+                    design("default", "suica", name = mapOf("en" to "Standard")),
+                    design("spring", name = mapOf("en" to "Blossom", "ja" to "桜")),
+                    design("glass", name = mapOf("ja" to "ガラス", "fr" to "ＣＡＦＥ\u0301！")),
+                ),
+            ),
+            face(
+                "hk/harbour", name = mapOf("en" to "Octopus", "zh-Hant" to "八達通"),
+                city = mapOf("en" to "Hong Kong", "zh" to "香港"),
+                match = RemoteFaceManifest.Match(
+                    families = listOf("test-family"), cityCodes = listOf("9001"), cityUnionCodes = listOf("8002"),
+                    cardPrefixes = listOf("9911"), serialPrefixes = listOf("XX"),
+                ),
+                designs = listOf(
+                    design("default", name = mapOf("en" to "Standard Adult")),
+                    design("small", "internal-asset", name = mapOf("en" to "Standard Child")),
+                ),
+            ),
+            face(
+                "kr/tmoney", name = mapOf("en" to "T-money", "ko" to "티머니"),
+                designs = listOf(design("default", "tmoney", name = mapOf("en" to "Standard"))),
+            ),
+        ),
+    )
+
+    @Test fun searchCombinesTranslationsAndFieldsWithinOnePresetOnly() {
+        val sections = searchable.pickerSectionsFor(card(family = "Test-family"))
+        assertEquals(PresetNameSource.CATALOG, sections.presetNameSource)
+        fun tokens(query: String) = sections.presetsFor(query).let { result ->
+            (result.matching + result.otherPresets).map { it.fileName }
+        }
+        val spring = "remote.jp.suica.spring.png"
+        val child = "remote.hk.harbour.small.png"
+        assertEquals(listOf(spring), tokens("suica 桜"))
+        assertEquals(listOf(spring), tokens("  ＳＵＩＣＡ\u3000桜\t東\u00a0kYo\u0085BLoS  "))
+        assertEquals(listOf(child), tokens("香港 child"))
+        assertEquals(listOf(child), tokens("HILd\n達通\u202FKONG oct"))
+        assertEquals(listOf("remote.hk.harbour.default.png", child), tokens("八達通"))
+        assertEquals(listOf("remote.kr.tmoney.default.png"), tokens("티머니"))
+        for (query in listOf("suica child", "adult child", "東京 香港", "octopushong", "桜 glass")) {
+            assertTrue(query, sections.presetsFor(query).isEmpty)
+        }
+    }
+
+    @Test fun searchNormalizesCanonicalAccentsAndFullWidthAsciiButNotKanaOrDiacritics() {
+        val sections = searchable.pickerSectionsFor(card())
+        for (query in listOf("café!", "CAFE\u0301！", "カ\u3099", "ガ")) {
+            assertEquals(query, "remote.jp.suica.glass.png", sections.presetsFor(query).otherPresets.single().fileName)
+        }
+        for (query in listOf("cafe", "カ", "ｶﾞ")) assertTrue(query, sections.presetsFor(query).isEmpty)
+    }
+
+    @Test fun searchExcludesMetadataIdentifiersMatchRulesAndUserContent() {
+        val physical = card(family = "Test-family", face = "snapshot.jpg").copy(
+            customTitle = "Private", realSerialNumber = "45678", issuingCity = "Home",
+        )
+        val sections = searchable.pickerSectionsFor(physical, savedFaces = listOf("vacation.png", "remote.xy.unlisted.default.png"))
+        for (query in listOf(
+            "harbour", "spring", "default", "unlisted", "remote", ".png", "internal-asset", "zh-Hant", "tmoney",
+            "9001", "8002", "9911", "XX", "test-family", "45678", "01020304", "Private", "Home", "snapshot", "vacation",
+        )) assertTrue(query, sections.presetsFor(query).isEmpty)
+        assertEquals("snapshot.jpg", sections.photos.single { it.selected }.fileName)
+    }
+
+    @Test fun filteringAndClearingPreserveGroupOrderDeduplicationIdentityAndSelection() {
+        val physical = card(family = "Test-family", face = "tmoney")
+        val sections = searchable.pickerSectionsFor(physical, savedFaces = listOf("tmoney", "suica", "suica", "pic.jpg"))
+        val filtered = sections.presetsFor("standard")
+        assertNull(filtered.color)
+        assertEquals(
+            listOf("remote.hk.harbour.default.png", "remote.hk.harbour.small.png", "remote.hk.ferry.default.png"),
+            filtered.matching.map { it.fileName },
+        )
+        assertEquals(listOf("remote.kr.tmoney.default.png", "remote.jp.suica.default.png"), filtered.otherPresets.map { it.fileName })
+        assertSame(sections.otherPresets.first(), filtered.otherPresets.single { it.selected })
+        val child = sections.presetsFor("child").matching.single()
+        assertSame(sections.matching[1], child)
+        assertFalse(child.selected)
+        assertTrue(sections.presetsFor("unknown").isEmpty)
+        for (query in listOf("", " \n\t\u00A0\u0085\u2003\u3000")) {
+            val restored = sections.presetsFor(query)
+            assertSame(sections.color, restored.color)
+            assertSame(sections.matching, restored.matching)
+            assertSame(sections.otherPresets, restored.otherPresets)
+            assertTrue(restored.otherPresets.first().selected)
+        }
+        assertEquals("tmoney", physical.faceImageFileName)
+        assertEquals("remote.hk.harbour.small.png", physical.withFaceChoice(child.fileName).faceImageFileName)
+    }
+
+    @Test fun offlineSearchOnlyUsesNamedDefaultsAlreadyInThePicker() {
+        val offline = RemoteFaceManifest(2)
+        val unnamed = offline.pickerSectionsFor(card(face = "remote.jp.suica.spring.png"), savedFaces = listOf("picture.jpg"))
+        assertEquals(PresetNameSource.NONE, unnamed.presetNameSource)
+        assertTrue(unnamed.presetsFor("Suica").isEmpty)
+        assertFalse(unnamed.presetsFor("").isEmpty)
+        val sections = offline.pickerSectionsFor(card(family = "Suica"))
+        assertEquals(PresetNameSource.DEVICE, sections.presetNameSource)
+        assertEquals("remote.jp.suica.default.png", sections.presetsFor("Ｓｕｉｃａ").otherPresets.single().fileName)
+        assertTrue(sections.presetsFor("PASMO").isEmpty)
+        assertTrue(sections.presetsFor("").otherPresets.single().selected)
+        val saved = offline.pickerSectionsFor(
+            card(face = "tmoney", usingImage = false), savedFaces = listOf("tmoney", "remote.jp.suica.spring.png", "photo.jpg"),
+        )
+        val korean = offline.pickerSectionsFor(card(family = "EZL / Cashbee"))
+        for (query in listOf("이즐", "캐시비", "캐시비 ezl")) {
+            assertEquals("remote.kr.ezl.default.png", korean.presetsFor(query).otherPresets.single().fileName)
+        }
+        assertTrue(korean.presetsFor("티머니").isEmpty)
+        assertEquals("remote.kr.tmoney.default.png", saved.presetsFor("티머니").otherPresets.single().fileName)
+        assertFalse(saved.presetsFor("T-money").otherPresets.single().selected)
+        for (query in listOf("tmoney", "suica", "spring", "photo")) assertTrue(query, saved.presetsFor(query).isEmpty)
+        assertTrue(saved.color.selected)
+        assertEquals(2, saved.presetsFor("").otherPresets.size)
+    }
 
     @Test fun retiredDesignUsesPublishedReplacementAndIsAbsentFromPicker() {
         val old = "remote.kr.tmoney.retired.png"

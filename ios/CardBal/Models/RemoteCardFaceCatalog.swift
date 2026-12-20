@@ -201,7 +201,81 @@ struct RemoteFaceMatchInput: Equatable {
     var chineseCityNames: [String] = []
 }
 
+/// Filter the picker's already ordered, deduplicated groups without touching the saved face.
+struct CardFacePresetResults {
+    typealias Entry = RemoteFaceManifest.Entry
+    enum EmptyReason: Equatable { case noMatches, localOnly, noNames }
+
+    let showsColor: Bool
+    let matched: [Entry]
+    let others: [Entry]
+    let bundled: [CardPreset]
+    let emptyReason: EmptyReason?
+
+    init(query: String, entries: (matched: [Entry], others: [Entry]), bundled: [CardPreset]) {
+        let terms = Self.normalized(query).split(whereSeparator: \.isWhitespace).map(String.init)
+        showsColor = terms.isEmpty
+        guard !terms.isEmpty else {
+            matched = entries.matched
+            others = entries.others
+            self.bundled = bundled
+            emptyReason = nil
+            return
+        }
+
+        func matches(_ labels: [String]) -> Bool {
+            let names = labels.map(Self.normalized)
+            return terms.allSatisfy { term in
+                names.contains { $0.range(of: term, options: .literal) != nil }
+            }
+        }
+        matched = entries.matched.filter { matches($0.searchLabels) }
+        others = entries.others.filter { matches($0.searchLabels) }
+        // The bundled choices predate translated manifest names. Use the published
+        // Korean names without changing their titles or creating extra tiles.
+        self.bundled = bundled.filter { preset in
+            switch preset.fileName {
+            case "ezl": return matches([preset.name, "이즐 / 캐시비"])
+            case "tmoney": return matches([preset.name, "티머니"])
+            default: return matches([preset.name])
+            }
+        }
+
+        guard matched.isEmpty, others.isEmpty, self.bundled.isEmpty else {
+            emptyReason = nil
+            return
+        }
+        func hasName(_ label: String) -> Bool { !label.allSatisfy(\.isWhitespace) }
+        func hasNames(_ entry: Entry) -> Bool { entry.searchLabels.contains(where: hasName) }
+        if entries.matched.contains(where: hasNames) || entries.others.contains(where: hasNames) {
+            emptyReason = .noMatches
+        } else {
+            emptyReason = bundled.contains { hasName($0.name) } ? .localOnly : .noNames
+        }
+    }
+
+    // Fold only full-width ASCII, not kana, diacritics or other script distinctions.
+    private static func normalized(_ text: String) -> String {
+        var result = ""
+        for scalar in text.unicodeScalars {
+            if (0xFF01...0xFF5E).contains(scalar.value), let ascii = Unicode.Scalar(scalar.value - 0xFEE0) {
+                result.unicodeScalars.append(ascii)
+            } else {
+                result.unicodeScalars.append(scalar)
+            }
+        }
+        return result.lowercased().precomposedStringWithCanonicalMapping
+    }
+}
+
 extension RemoteFaceManifest.Entry {
+    fileprivate var searchLabels: [String] {
+        var labels = Array(card.name.values)
+        if let city = card.city { labels.append(contentsOf: city.values) }
+        if let name = design.name { labels.append(contentsOf: name.values) }
+        return labels
+    }
+
     /// A short tile title: the design name for alternates, otherwise the city
     /// for Chinese cards and the card name elsewhere.
     func title(languages: [String] = Locale.preferredLanguages) -> String {

@@ -168,6 +168,7 @@
     <string name="text_93985f8467340507" formatted="false">"カードの詳細"</string>
     <string name="text_5a03ebc3230271dd" formatted="false">"カードのデザイン"</string>
     <string name="text_20bfc99b5bf1f74f" formatted="false">"カードを検出しました。読み取っています…"</string>
+    <string name="text_d058356cef8107a5" formatted="false">"カード名、都市名、デザイン名"</string>
     <string name="text_00e31d238f2eceed" formatted="false">"カードの並び順"</string>
     <string name="text_d2de6f1c666f157e" formatted="false">"読み取りました。"</string>
     <string name="text_91ae480766efe689" formatted="false">"現在、カードをスキャンできません。しばらくしてからもう一度お試しください。"</string>
@@ -207,6 +208,7 @@
     <string name="text_b87ccc222414af0a" formatted="false">"都市一卡通の都市 %@"</string>
     <string name="text_ae25d6481fc1741f" formatted="false">"クラシック"</string>
     <string name="text_173e35feac712ce4" formatted="false">"デバッグログを消去"</string>
+    <string name="text_3b7ea51793e9d906" formatted="false">"検索語を消去"</string>
     <string name="text_beba8972e75d3241" formatted="false">"気候同行カード"</string>
     <string name="text_dec1c0e29ec8899a" formatted="false">"気候同行カード（乗り放題パス）"</string>
     <string name="text_8ecf0faf25db7c69" formatted="false">"Clipper 読み取り状況"</string>
@@ -469,6 +471,7 @@
     <string name="text_297957acec34b19e" formatted="false">"搭載チケット数"</string>
     <string name="text_10d9142b3c2d8682" formatted="false">"都市を読み込み中…"</string>
     <string name="text_7c8befec7864d8ef" formatted="false">"地図を読み込み中…"</string>
+    <string name="text_052669daa8b0c9d8" formatted="false">"プリセットを読み込み中…"</string>
     <string name="text_02386a63846bb2ab" formatted="false">"都道府県を読み込み中…"</string>
     <string name="text_8c31e6e7223097e2" formatted="false">"周辺"</string>
     <string name="text_15b61974b2707a7b" formatted="false">"場所"</string>
@@ -533,6 +536,8 @@
     <string name="text_361b4491fc966b64" formatted="false">"%@には都市がありません"</string>
     <string name="text_d1db1f773352c7db" formatted="false">"一致するデータソースなし"</string>
     <string name="text_83a0d7e79d975e38" formatted="false">"%@ に一致する都市はありません"</string>
+    <string name="text_2c1fef3f2834f778" formatted="false">"この端末のプリセットに一致するものはありません。"</string>
+    <string name="text_7afe10e5dc386949" formatted="false">"一致するプリセットがありません"</string>
     <string name="text_35d17ac716f5fdd1" formatted="false">"この履歴の解析形式の説明はまだありません。"</string>
     <string name="text_faa43f77d6e78d40" formatted="false">"%@には都道府県がありません"</string>
     <string name="text_63d4aa174f01b637" formatted="false">"このカードには読み取り可能な取引・乗車履歴がありません。"</string>
@@ -629,6 +634,7 @@
     <string name="text_7412b7ddfa6409ad" formatted="false">"交通系カードを1枚だけかざしてください。"</string>
     <string name="text_5dc2b0f582944f2f" formatted="false">"生データとして保存。日付は未検証です。"</string>
     <string name="text_954f93fe1c66ae44" formatted="false">"プリセット"</string>
+    <string name="text_cc3ad985ac6ca593" formatted="false">"プリセットを表示できません"</string>
     <string name="text_54a57c3147c49f33" formatted="false">"プライバシー"</string>
     <string name="text_67e51b29b0be7065" formatted="false">"隠れた取引履歴を探すため、すべてのサービスコードを調べます。スキャンが遅くなることがあります。"</string>
     <string name="text_e083bd83e9d3e97e" formatted="false">"処理種別"</string>
@@ -772,6 +778,7 @@
     <string name="text_da7cd572110f37d0" formatted="false">"カードをスキャン中..."</string>
     <string name="text_2614973765bebff6" formatted="false">"スキャンできません"</string>
     <string name="text_60a5547e248dea0b" formatted="false">"読み取りデータはこの端末に保存されます。"</string>
+    <string name="text_b2e5d6ff00c38b80" formatted="false">"プリセットを検索"</string>
     <string name="text_c4b407ae351ef63b" formatted="false">"定期券"</string>
     <string name="text_4d2b0ed1f48f84bd" formatted="false">"2枚目のカード番号"</string>
     <string name="text_0e9489650b188cfe" formatted="false">"選択時の応答"</string>
@@ -941,6 +948,7 @@
     <string name="text_36ad6bc8245efca9" formatted="false">"残り利用回数"</string>
     <string name="text_c3af076f92c5ed8d" formatted="false">"トラブルシューティング"</string>
     <string name="text_df0fe9e00d354b01" formatted="false">"もう一度試す"</string>
+    <string name="text_f8ea8803feafbb39" formatted="false">"別のカード名、都市名、デザイン名で検索してください。"</string>
     <string name="text_baaddf70fb5d432b" formatted="false">"種別"</string>
     <string name="text_b7af865b39a1bfb3" formatted="false">"写真を使用できません"</string>
     <string name="text_47aae988f275d2f5" formatted="false">"開発用サンプルを読み込めません"</string>

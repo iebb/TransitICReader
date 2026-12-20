@@ -168,6 +168,7 @@
     <string name="text_93985f8467340507" formatted="false">"Card details"</string>
     <string name="text_5a03ebc3230271dd" formatted="false">"Card faces"</string>
     <string name="text_20bfc99b5bf1f74f" formatted="false">"Card found. Reading…"</string>
+    <string name="text_d058356cef8107a5" formatted="false">"Card name, city or design"</string>
     <string name="text_00e31d238f2eceed" formatted="false">"Card ordering"</string>
     <string name="text_d2de6f1c666f157e" formatted="false">"Card read."</string>
     <string name="text_91ae480766efe689" formatted="false">"Card scanning isn't available right now. Try again later."</string>
@@ -207,6 +208,7 @@
     <string name="text_b87ccc222414af0a" formatted="false">"City-Union City %@"</string>
     <string name="text_ae25d6481fc1741f" formatted="false">"Classic"</string>
     <string name="text_173e35feac712ce4" formatted="false">"Clear Debug Log"</string>
+    <string name="text_3b7ea51793e9d906" formatted="false">"Clear search"</string>
     <string name="text_beba8972e75d3241" formatted="false">"Climate Card"</string>
     <string name="text_dec1c0e29ec8899a" formatted="false">"Climate Card (Unlimited Pass)"</string>
     <string name="text_8ecf0faf25db7c69" formatted="false">"Clipper Read Status"</string>
@@ -469,6 +471,7 @@
     <string name="text_297957acec34b19e" formatted="false">"Loaded Tickets"</string>
     <string name="text_10d9142b3c2d8682" formatted="false">"Loading cities…"</string>
     <string name="text_7c8befec7864d8ef" formatted="false">"Loading map…"</string>
+    <string name="text_052669daa8b0c9d8" formatted="false">"Loading presets…"</string>
     <string name="text_02386a63846bb2ab" formatted="false">"Loading provinces…"</string>
     <string name="text_8c31e6e7223097e2" formatted="false">"Local"</string>
     <string name="text_15b61974b2707a7b" formatted="false">"Location"</string>
@@ -533,6 +536,8 @@
     <string name="text_361b4491fc966b64" formatted="false">"No cities in %@"</string>
     <string name="text_d1db1f773352c7db" formatted="false">"No data-source match"</string>
     <string name="text_83a0d7e79d975e38" formatted="false">"No matched cities in %@"</string>
+    <string name="text_2c1fef3f2834f778" formatted="false">"No matches in the presets on this device."</string>
+    <string name="text_7afe10e5dc386949" formatted="false">"No matching presets"</string>
     <string name="text_35d17ac716f5fdd1" formatted="false">"No parser-specific explanation is available for this record yet."</string>
     <string name="text_faa43f77d6e78d40" formatted="false">"No provinces in %@"</string>
     <string name="text_63d4aa174f01b637" formatted="false">"No readable transaction or transit records are stored for this card yet."</string>
@@ -629,6 +634,7 @@
     <string name="text_7412b7ddfa6409ad" formatted="false">"Present only one transit card."</string>
     <string name="text_5dc2b0f582944f2f" formatted="false">"Preserved as raw records; dates are not verified."</string>
     <string name="text_954f93fe1c66ae44" formatted="false">"Presets"</string>
+    <string name="text_cc3ad985ac6ca593" formatted="false">"Presets unavailable"</string>
     <string name="text_54a57c3147c49f33" formatted="false">"Privacy"</string>
     <string name="text_67e51b29b0be7065" formatted="false">"Probes every service code for hidden transaction logs. May slow down scanning."</string>
     <string name="text_e083bd83e9d3e97e" formatted="false">"Process"</string>
@@ -772,6 +778,7 @@
     <string name="text_da7cd572110f37d0" formatted="false">"Scanning Card..."</string>
     <string name="text_2614973765bebff6" formatted="false">"Scanning Unavailable"</string>
     <string name="text_60a5547e248dea0b" formatted="false">"Scans are stored on this device."</string>
+    <string name="text_b2e5d6ff00c38b80" formatted="false">"Search presets"</string>
     <string name="text_c4b407ae351ef63b" formatted="false">"Season pass"</string>
     <string name="text_4d2b0ed1f48f84bd" formatted="false">"Second Card Number"</string>
     <string name="text_0e9489650b188cfe" formatted="false">"Select Response"</string>
@@ -941,6 +948,7 @@
     <string name="text_36ad6bc8245efca9" formatted="false">"Trips Remaining"</string>
     <string name="text_c3af076f92c5ed8d" formatted="false">"Troubleshooting"</string>
     <string name="text_df0fe9e00d354b01" formatted="false">"Try Again"</string>
+    <string name="text_f8ea8803feafbb39" formatted="false">"Try another card name, city or design."</string>
     <string name="text_baaddf70fb5d432b" formatted="false">"Type"</string>
     <string name="text_b7af865b39a1bfb3" formatted="false">"Unable to Use Photo"</string>
     <string name="text_47aae988f275d2f5" formatted="false">"Unable to load development samples"</string>

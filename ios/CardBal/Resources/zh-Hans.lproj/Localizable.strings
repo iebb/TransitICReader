@@ -1117,6 +1117,14 @@
 "Card Face Source" = "卡面来源";
 "For This Card" = "此卡及同城卡面";
 "Other Presets" = "其他预设";
+"Card name, city or design" = "卡名、城市或卡面名称";
+"Search presets" = "搜索预设卡面";
+"Clear search" = "清除搜索内容";
+"No matching presets" = "没有匹配的预设卡面";
+"Try another card name, city or design." = "试试其他卡名、城市或卡面名称。";
+"Loading presets…" = "正在加载预设卡面…";
+"Presets unavailable" = "暂时无法显示预设卡面";
+"No matches in the presets on this device." = "本机没有匹配的预设卡面。";
 "Saved Photos" = "已保存的照片";
 "Your saved card photos will appear here." = "保存的卡片照片会显示在此处。";
 "Choose a preset, a photo from your gallery, or take a photo." = "选择预设卡面、图库中的照片，或拍摄一张照片。";

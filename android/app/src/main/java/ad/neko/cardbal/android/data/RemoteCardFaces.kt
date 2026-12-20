@@ -8,6 +8,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.text.Normalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -193,7 +194,14 @@ data class RemoteFaceManifest(
             "climate-card" to "kr/climate-card", "la-carte" to "fr/la-carte",
             "la-carte-blue" to "fr/la-carte", "umoney" to "mn/umoney",
         )
-        private val offlineAssets = setOf("suica", "pasmo", "icoca", "tmoney", "ezl")
+        // Display names only for defaults already present in the picker without a catalog entry.
+        private val offlineNames = mapOf(
+            "suica" to mapOf("en" to "Suica"),
+            "pasmo" to mapOf("en" to "PASMO"),
+            "icoca" to mapOf("en" to "ICOCA"),
+            "tmoney" to mapOf("en" to "T-money", "ko" to "티머니"),
+            "ezl" to mapOf("en" to "EZL / Cashbee", "ko" to "이즐 / 캐시비"),
+        )
 
         /** Resolve old bundle names even before a fresh install gets its first manifest. */
         fun publishedToken(fileName: String): String? {
@@ -203,7 +211,10 @@ data class RemoteFaceManifest(
         }
 
         fun offlineAsset(fileName: String): String? =
-            offlineAssets.firstOrNull { it == fileName || publishedToken(it) == fileName }
+            offlineNames.keys.firstOrNull { it == fileName || publishedToken(it) == fileName }
+
+        internal fun offlineName(fileName: String): Map<String, String>? =
+            offlineAsset(fileName)?.let { offlineNames[it] }
 
         /** A bundled fallback never overrides a photo, alternate design or explicit color-only choice. */
         fun offlineAssetFor(card: SavedCardRecord): String? {
@@ -244,14 +255,63 @@ data class CardFaceChoice(
     val fileName: String?,
     val entry: RemoteFaceManifest.Entry? = null,
     val selected: Boolean = false,
-)
+) {
+    val offlineName: Map<String, String>?
+        get() = if (entry == null && fileName != null) RemoteFaceManifest.offlineName(fileName) else null
+
+    // Normalize each display field once, without joining translations or adjacent fields.
+    internal val searchFields by lazy {
+        val names = if (entry == null) offlineName.orEmpty().values else {
+            entry.card.name.values + entry.card.city.orEmpty().values + entry.design.name.orEmpty().values
+        }
+        names.filter(String::isNotBlank).map(::normalizedPresetText)
+    }
+}
+
+// Unicode White_Space: separators, ASCII whitespace and NEXT LINE (also on the JVM).
+private val presetWhitespace = Regex("""[\p{Z}\u0009-\u000D\u0085]+""")
+
+private fun normalizedPresetText(value: String): String {
+    // Fold only full-width ASCII. Compatibility normalization would also change kana.
+    val folded = buildString(value.length) {
+        for (c in value) append(if (c in '\uFF01'..'\uFF5E') c - 0xFEE0 else c)
+    }
+    return Normalizer.normalize(folded.lowercase(), Normalizer.Form.NFC)
+}
 
 data class CardFacePickerSections(
     val color: CardFaceChoice,
     val matching: List<CardFaceChoice>,
     val otherPresets: List<CardFaceChoice>,
     val photos: List<CardFaceChoice>,
-)
+) {
+    val presetNameSource by lazy {
+        val presets = matching.asSequence() + otherPresets.asSequence()
+        when {
+            presets.any { it.entry != null && it.searchFields.isNotEmpty() } -> PresetNameSource.CATALOG
+            presets.any { it.offlineName != null } -> PresetNameSource.DEVICE
+            else -> PresetNameSource.NONE
+        }
+    }
+
+    /** Filter existing groups only; the original selection and gallery stay untouched. */
+    fun presetsFor(query: String): CardFacePresetResults {
+        val terms = query.split(presetWhitespace).filter(String::isNotEmpty).map(::normalizedPresetText)
+        if (terms.isEmpty()) return CardFacePresetResults(color, matching, otherPresets)
+        fun matches(choice: CardFaceChoice) = terms.all { term -> choice.searchFields.any { term in it } }
+        return CardFacePresetResults(null, matching.filter(::matches), otherPresets.filter(::matches))
+    }
+}
+
+enum class PresetNameSource { CATALOG, DEVICE, NONE }
+
+data class CardFacePresetResults(
+    val color: CardFaceChoice?,
+    val matching: List<CardFaceChoice>,
+    val otherPresets: List<CardFaceChoice>,
+) {
+    val isEmpty: Boolean get() = color == null && matching.isEmpty() && otherPresets.isEmpty()
+}
 
 /** Disabling artwork retains the saved photo/preset so it can be selected again. */
 fun SavedCardRecord.withFaceChoice(fileName: String?): SavedCardRecord =

@@ -168,6 +168,7 @@
     <string name="text_93985f8467340507" formatted="false">"卡片详情"</string>
     <string name="text_5a03ebc3230271dd" formatted="false">"卡面"</string>
     <string name="text_20bfc99b5bf1f74f" formatted="false">"已找到卡片，正在读取…"</string>
+    <string name="text_d058356cef8107a5" formatted="false">"卡名、城市或卡面名称"</string>
     <string name="text_00e31d238f2eceed" formatted="false">"卡片排序"</string>
     <string name="text_d2de6f1c666f157e" formatted="false">"读取完成。"</string>
     <string name="text_91ae480766efe689" formatted="false">"当前无法扫描卡片，请稍后重试。"</string>
@@ -207,6 +208,7 @@
     <string name="text_b87ccc222414af0a" formatted="false">"城市一卡通城市 %@"</string>
     <string name="text_ae25d6481fc1741f" formatted="false">"经典"</string>
     <string name="text_173e35feac712ce4" formatted="false">"清除调试日志"</string>
+    <string name="text_3b7ea51793e9d906" formatted="false">"清除搜索内容"</string>
     <string name="text_beba8972e75d3241" formatted="false">"气候同行卡"</string>
     <string name="text_dec1c0e29ec8899a" formatted="false">"气候同行卡（无限次通票）"</string>
     <string name="text_8ecf0faf25db7c69" formatted="false">"Clipper 读取状态"</string>
@@ -469,6 +471,7 @@
     <string name="text_297957acec34b19e" formatted="false">"已载入车票"</string>
     <string name="text_10d9142b3c2d8682" formatted="false">"正在加载城市…"</string>
     <string name="text_7c8befec7864d8ef" formatted="false">"地图加载中…"</string>
+    <string name="text_052669daa8b0c9d8" formatted="false">"正在加载预设卡面…"</string>
     <string name="text_02386a63846bb2ab" formatted="false">"正在加载省级区域…"</string>
     <string name="text_8c31e6e7223097e2" formatted="false">"附近"</string>
     <string name="text_15b61974b2707a7b" formatted="false">"位置"</string>
@@ -533,6 +536,8 @@
     <string name="text_361b4491fc966b64" formatted="false">"%@暂无城市"</string>
     <string name="text_d1db1f773352c7db" formatted="false">"无匹配的数据源"</string>
     <string name="text_83a0d7e79d975e38" formatted="false">"%@没有匹配的城市"</string>
+    <string name="text_2c1fef3f2834f778" formatted="false">"本机没有匹配的预设卡面。"</string>
+    <string name="text_7afe10e5dc386949" formatted="false">"没有匹配的预设卡面"</string>
     <string name="text_35d17ac716f5fdd1" formatted="false">"此记录尚无专用解析说明。"</string>
     <string name="text_faa43f77d6e78d40" formatted="false">"%@暂无省级区域"</string>
     <string name="text_63d4aa174f01b637" formatted="false">"此卡尚无可读取的交易或乘车记录。"</string>
@@ -629,6 +634,7 @@
     <string name="text_7412b7ddfa6409ad" formatted="false">"请仅靠近一张交通卡。"</string>
     <string name="text_5dc2b0f582944f2f" formatted="false">"保留为原始记录；日期未经验证。"</string>
     <string name="text_954f93fe1c66ae44" formatted="false">"预设"</string>
+    <string name="text_cc3ad985ac6ca593" formatted="false">"暂时无法显示预设卡面"</string>
     <string name="text_54a57c3147c49f33" formatted="false">"隐私"</string>
     <string name="text_67e51b29b0be7065" formatted="false">"会探测所有服务代码以查找隐藏交易记录，可能会让扫描变慢。"</string>
     <string name="text_e083bd83e9d3e97e" formatted="false">"处理类型"</string>
@@ -772,6 +778,7 @@
     <string name="text_da7cd572110f37d0" formatted="false">"正在扫描卡片..."</string>
     <string name="text_2614973765bebff6" formatted="false">"无法扫描"</string>
     <string name="text_60a5547e248dea0b" formatted="false">"读卡数据保存在此设备上。"</string>
+    <string name="text_b2e5d6ff00c38b80" formatted="false">"搜索预设卡面"</string>
     <string name="text_c4b407ae351ef63b" formatted="false">"定期票"</string>
     <string name="text_4d2b0ed1f48f84bd" formatted="false">"第二卡号"</string>
     <string name="text_0e9489650b188cfe" formatted="false">"选择响应"</string>
@@ -941,6 +948,7 @@
     <string name="text_36ad6bc8245efca9" formatted="false">"剩余次数"</string>
     <string name="text_c3af076f92c5ed8d" formatted="false">"故障排除"</string>
     <string name="text_df0fe9e00d354b01" formatted="false">"重试"</string>
+    <string name="text_f8ea8803feafbb39" formatted="false">"试试其他卡名、城市或卡面名称。"</string>
     <string name="text_baaddf70fb5d432b" formatted="false">"类型"</string>
     <string name="text_b7af865b39a1bfb3" formatted="false">"无法使用照片"</string>
     <string name="text_47aae988f275d2f5" formatted="false">"无法加载开发示例"</string>

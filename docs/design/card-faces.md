@@ -37,6 +37,21 @@ The card's current artwork does not affect this order: a Shanghai card wearing
 Suica artwork still offers Shanghai designs first.
 Opening the picker preserves the current selection, including color-only mode.
 It hides duplicate bundled tiles once those designs are in the catalog.
+
+The search field on Presets filters the existing groups as you type. Each
+space-separated term must occur in a card, city or design name on the same
+preset. Names in any available language match, regardless of the app language;
+for example, `香港 child` can find an Octopus child design. Letter case and
+full-width Latin characters do not affect matching. Search uses names already
+available on the device, including bundled preset names. It does not search
+card numbers, saved photos, file names or the details of a saved card.
+
+Filtering hides the color option and empty groups without changing the selected
+face. Clearing the field restores the original choices in their original order.
+Return dismisses the keyboard without choosing a design. Switching to Gallery
+or Take a Photo hides search but keeps the query until the sheet closes or the
+card changes. The query is not sent to a server or saved with the wallet.
+
 Gallery contains previously saved card photos and opens the system photo picker
 to import another. Take a Photo requires an explicit capture action. Imported
 and captured images use the existing `CardFaces` storage and backup format;

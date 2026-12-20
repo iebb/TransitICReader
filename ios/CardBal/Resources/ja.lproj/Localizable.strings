@@ -1117,6 +1117,14 @@
 "Card Face Source" = "カードデザインの選択元";
 "For This Card" = "このカード・同じ都市";
 "Other Presets" = "その他のプリセット";
+"Card name, city or design" = "カード名、都市名、デザイン名";
+"Search presets" = "プリセットを検索";
+"Clear search" = "検索語を消去";
+"No matching presets" = "一致するプリセットがありません";
+"Try another card name, city or design." = "別のカード名、都市名、デザイン名で検索してください。";
+"Loading presets…" = "プリセットを読み込み中…";
+"Presets unavailable" = "プリセットを表示できません";
+"No matches in the presets on this device." = "この端末のプリセットに一致するものはありません。";
 "Saved Photos" = "保存済みの写真";
 "Your saved card photos will appear here." = "保存したカードの写真がここに表示されます。";
 "Choose a preset, a photo from your gallery, or take a photo." = "プリセットや写真を選ぶか、新しく撮影できます。";

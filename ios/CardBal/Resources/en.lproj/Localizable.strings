@@ -1115,6 +1115,14 @@
 "Card Face Source" = "Card Face Source";
 "For This Card" = "For This Card";
 "Other Presets" = "Other Presets";
+"Card name, city or design" = "Card name, city or design";
+"Search presets" = "Search presets";
+"Clear search" = "Clear search";
+"No matching presets" = "No matching presets";
+"Try another card name, city or design." = "Try another card name, city or design.";
+"Loading presets…" = "Loading presets…";
+"Presets unavailable" = "Presets unavailable";
+"No matches in the presets on this device." = "No matches in the presets on this device.";
 "Saved Photos" = "Saved Photos";
 "Your saved card photos will appear here." = "Your saved card photos will appear here.";
 "Choose a preset, a photo from your gallery, or take a photo." = "Choose a preset, a photo from your gallery, or take a photo.";

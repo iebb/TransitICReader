@@ -168,6 +168,7 @@
     <string name="text_93985f8467340507" formatted="false">"카드 상세 정보"</string>
     <string name="text_5a03ebc3230271dd" formatted="false">"카드 디자인"</string>
     <string name="text_20bfc99b5bf1f74f" formatted="false">"카드를 찾았습니다. 읽는 중…"</string>
+    <string name="text_d058356cef8107a5" formatted="false">"카드 이름, 도시 또는 디자인"</string>
     <string name="text_00e31d238f2eceed" formatted="false">"카드 정렬"</string>
     <string name="text_d2de6f1c666f157e" formatted="false">"읽기를 완료했습니다."</string>
     <string name="text_91ae480766efe689" formatted="false">"지금은 카드를 스캔할 수 없습니다. 나중에 다시 시도하세요."</string>
@@ -207,6 +208,7 @@
     <string name="text_b87ccc222414af0a" formatted="false">"도시 교통카드 도시 %@"</string>
     <string name="text_ae25d6481fc1741f" formatted="false">"클래식"</string>
     <string name="text_173e35feac712ce4" formatted="false">"디버그 로그 지우기"</string>
+    <string name="text_3b7ea51793e9d906" formatted="false">"검색어 지우기"</string>
     <string name="text_beba8972e75d3241" formatted="false">"기후동행카드"</string>
     <string name="text_dec1c0e29ec8899a" formatted="false">"기후동행카드 (무제한 정기권)"</string>
     <string name="text_8ecf0faf25db7c69" formatted="false">"Clipper 읽기 상태"</string>
@@ -469,6 +471,7 @@
     <string name="text_297957acec34b19e" formatted="false">"충전된 승차권"</string>
     <string name="text_10d9142b3c2d8682" formatted="false">"도시를 불러오는 중…"</string>
     <string name="text_7c8befec7864d8ef" formatted="false">"지도를 불러오는 중…"</string>
+    <string name="text_052669daa8b0c9d8" formatted="false">"프리셋 불러오는 중…"</string>
     <string name="text_02386a63846bb2ab" formatted="false">"시·도를 불러오는 중…"</string>
     <string name="text_8c31e6e7223097e2" formatted="false">"주변"</string>
     <string name="text_15b61974b2707a7b" formatted="false">"위치"</string>
@@ -533,6 +536,8 @@
     <string name="text_361b4491fc966b64" formatted="false">"%@에 표시할 도시가 없습니다"</string>
     <string name="text_d1db1f773352c7db" formatted="false">"일치하는 데이터 출처 없음"</string>
     <string name="text_83a0d7e79d975e38" formatted="false">"%@에 일치하는 도시가 없습니다"</string>
+    <string name="text_2c1fef3f2834f778" formatted="false">"이 기기에 있는 프리셋 중 일치하는 항목이 없습니다."</string>
+    <string name="text_7afe10e5dc386949" formatted="false">"일치하는 프리셋이 없습니다"</string>
     <string name="text_35d17ac716f5fdd1" formatted="false">"이 기록의 형식별 설명은 아직 없습니다."</string>
     <string name="text_faa43f77d6e78d40" formatted="false">"%@에 표시할 시·도가 없습니다"</string>
     <string name="text_63d4aa174f01b637" formatted="false">"이 카드에는 읽을 수 있는 거래 또는 승차 기록이 없습니다."</string>
@@ -629,6 +634,7 @@
     <string name="text_7412b7ddfa6409ad" formatted="false">"교통카드를 한 장만 대 주세요."</string>
     <string name="text_5dc2b0f582944f2f" formatted="false">"원본 기록으로 보관하며 날짜는 검증되지 않았습니다."</string>
     <string name="text_954f93fe1c66ae44" formatted="false">"프리셋"</string>
+    <string name="text_cc3ad985ac6ca593" formatted="false">"프리셋을 표시할 수 없습니다"</string>
     <string name="text_54a57c3147c49f33" formatted="false">"개인정보"</string>
     <string name="text_67e51b29b0be7065" formatted="false">"숨겨진 거래 기록을 찾기 위해 모든 서비스 코드를 탐색합니다. 스캔이 느려질 수 있습니다."</string>
     <string name="text_e083bd83e9d3e97e" formatted="false">"처리 유형"</string>
@@ -772,6 +778,7 @@
     <string name="text_da7cd572110f37d0" formatted="false">"카드를 스캔하는 중..."</string>
     <string name="text_2614973765bebff6" formatted="false">"스캔할 수 없습니다"</string>
     <string name="text_60a5547e248dea0b" formatted="false">"읽은 데이터는 이 기기에 저장됩니다."</string>
+    <string name="text_b2e5d6ff00c38b80" formatted="false">"프리셋 검색"</string>
     <string name="text_c4b407ae351ef63b" formatted="false">"정기권"</string>
     <string name="text_4d2b0ed1f48f84bd" formatted="false">"두 번째 카드 번호"</string>
     <string name="text_0e9489650b188cfe" formatted="false">"선택 응답"</string>
@@ -941,6 +948,7 @@
     <string name="text_36ad6bc8245efca9" formatted="false">"남은 이용 횟수"</string>
     <string name="text_c3af076f92c5ed8d" formatted="false">"문제 해결"</string>
     <string name="text_df0fe9e00d354b01" formatted="false">"다시 시도"</string>
+    <string name="text_f8ea8803feafbb39" formatted="false">"다른 카드 이름, 도시 또는 디자인으로 검색해 보세요."</string>
     <string name="text_baaddf70fb5d432b" formatted="false">"유형"</string>
     <string name="text_b7af865b39a1bfb3" formatted="false">"사진을 사용할 수 없음"</string>
     <string name="text_47aae988f275d2f5" formatted="false">"개발용 샘플을 불러올 수 없습니다"</string>
