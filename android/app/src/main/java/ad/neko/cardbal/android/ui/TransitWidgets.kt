@@ -352,11 +352,11 @@ fun TransactionRow(tx: TransitTransaction, modifier: Modifier = Modifier) {
         val route = tx.historyPlace as? HistoryPlace.BusRoute
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = if (route == null) 12.dp else 0.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (route == null) 12.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(44.dp).background(categoryColor(tx.category).copy(alpha = 0.16f), CircleShape),
+                Modifier.size(if (route == null) 44.dp else 32.dp).background(categoryColor(tx.category).copy(alpha = 0.16f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(categoryIcon(tx.category), contentDescription = null, tint = categoryColor(tx.category))
