@@ -573,22 +573,43 @@ struct TransitTransactionRow: View {
             }
         } label: {
             HStack(alignment: .center, spacing: 12) {
-                Image(systemName: iconMapping.name)
-                    .font(.title2)
-                    .frame(width: 30)
-                    .foregroundStyle(iconMapping.color)
-
                 if let busRoute {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            heading.fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                            amounts.fixedSize(horizontal: true, vertical: false)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            eventIcon
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    heading.fixedSize()
+                                    Spacer(minLength: 0)
+                                    amounts.fixedSize()
+                                }
+                                routeCaption(busRoute)
+                                terminal
+                            }
                         }
-                        routeCaption(busRoute)
-                        terminal
+                        // On compact screens let the time use the full row, not the
+                        // space left over between a large icon and an unbroken fare.
+                        VStack(alignment: .leading, spacing: 4) {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 6) {
+                                    eventIcon
+                                    event.fixedSize()
+                                    Spacer(minLength: 0)
+                                    amounts.fixedSize()
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack { eventIcon; event }
+                                    amounts.frame(maxWidth: .infinity, alignment: .trailing)
+                                }
+                            }
+                            timestamp
+                            routeCaption(busRoute)
+                            terminal
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
+                    eventIcon
                     VStack(alignment: .leading, spacing: 2) {
                         heading
                         if let locationLine = displayLocationLine {
@@ -635,21 +656,35 @@ struct TransitTransactionRow: View {
         .foregroundStyle(.secondary)
     }
 
+    private var eventIcon: some View {
+        Image(systemName: iconMapping.name)
+            .font(.title2)
+            .frame(width: 30)
+            .foregroundStyle(iconMapping.color)
+    }
+
+    private var event: some View {
+        Text(Localizer.localize(tx.type)).font(.headline)
+    }
+
     private var heading: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(Localizer.localize(tx.type))
-                .font(.headline)
-            HStack(spacing: 4) {
-                let isRecordOnly = tx.time?.contains("Record #") ?? false
-                let resolution = CardDateFormatting.resolution(forTimeText: tx.time)
+            event
+            timestamp
+        }
+    }
 
-                if let date = tx.date, date.timeIntervalSince1970 > 86400 {
-                    Text(CardDateFormatting.formatDisplayDateTime(date, brand: brand, resolution: resolution, issuerTimeZone: tx.issuerTimeZone))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                } else if let time = tx.time, !isRecordOnly {
-                    Text(Localizer.localize(time)).font(.caption).foregroundStyle(.secondary)
-                }
+    private var timestamp: some View {
+        HStack(spacing: 4) {
+            let isRecordOnly = tx.time?.contains("Record #") ?? false
+            let resolution = CardDateFormatting.resolution(forTimeText: tx.time)
+
+            if let date = tx.date, date.timeIntervalSince1970 > 86400 {
+                Text(CardDateFormatting.formatDisplayDateTime(date, brand: brand, resolution: resolution, issuerTimeZone: tx.issuerTimeZone))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            } else if let time = tx.time, !isRecordOnly {
+                Text(Localizer.localize(time)).font(.caption).foregroundStyle(.secondary)
             }
         }
     }
