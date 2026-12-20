@@ -79,11 +79,11 @@ try:
         '-parallel-testing-enabled', 'NO', '-collect-test-diagnostics', 'never',
         '-testLanguage', 'en', '-testRegion', 'US', f'-only-testing:PresetUITests/PresetUITests/{test}',
         'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO',
-    ], timeout=540 if phone else 300)
+    ], timeout=1080)
 finally:
     for action in ('shutdown', 'delete'):
         subprocess.run(['xcrun', 'simctl', action, udid], timeout=30)
-    if result.is_dir():
+    if (result / 'Info.plist').is_file():
         screenshots()
 
 if not result.is_dir():

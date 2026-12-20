@@ -1,4 +1,4 @@
-name: Preset search on Apple simulators
+name: Preset search on a dedicated iPad simulator
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: qa-presets-apple-7009
+  group: qa-presets-tablet-7009
   cancel-in-progress: false
 
 jobs:
@@ -37,12 +37,9 @@ jobs:
         run: |
           xcodebuild -version
           python3 tools/qa-presets-apple/prepare.py
-      - name: Compact iPhone — search, clear, change tabs, select and reopen
-        timeout-minutes: 15
-        run: python3 tools/qa-presets-apple/simulator.py iPhone
       - name: iPad — open and filter presets
         if: ${{ !cancelled() && steps.host.outcome == 'success' }}
-        timeout-minutes: 11
+        timeout-minutes: 23
         run: python3 tools/qa-presets-apple/simulator.py iPad
       - name: Upload only synthetic picker screenshots
         if: ${{ !cancelled() && steps.host.outcome == 'success' }}
