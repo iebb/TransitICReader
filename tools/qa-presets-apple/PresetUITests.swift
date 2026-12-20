@@ -122,11 +122,13 @@ final class PresetUITests: XCTestCase {
         XCTAssertTrue(alternate.isSelected)
         XCTAssertFalse(suica.isSelected)
         capture("08-reopened")
-        checkAdultDesignTitles()
-        captureNarrowJapanesePicker()
     }
 
-    private func checkAdultDesignTitles() {
+    func testAdultDesignTitles() {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        showPresets()
         let standard = app.buttons["card-face.preset.remote.hk.octopus.default.png"]
         let lettered = app.buttons["card-face.preset.remote.hk.octopus.text.png"]
         for _ in 0..<2 {
@@ -149,8 +151,8 @@ final class PresetUITests: XCTestCase {
         capture("09-octopus")
     }
 
-    private func captureNarrowJapanesePicker() {
-        app.terminate()
+    func testNarrowJapanesePicker() {
+        continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
         app.launchEnvironment["QA_NARROW_JA"] = "1"
         app.launch()

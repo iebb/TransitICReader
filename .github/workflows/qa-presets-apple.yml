@@ -1,4 +1,4 @@
-name: Preset search on a dedicated iPad simulator
+name: Preset search on a dedicated iPhone simulator
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: qa-presets-tablet-7009
+  group: qa-presets-phone-7009
   cancel-in-progress: false
 
 jobs:
@@ -37,10 +37,10 @@ jobs:
         run: |
           xcodebuild -version
           python3 tools/qa-presets-apple/prepare.py
-      - name: iPad — open and filter presets
+      - name: iPhone — select and reopen, inspect Octopus names and the 320-point Japanese hint
         if: ${{ !cancelled() && steps.host.outcome == 'success' }}
         timeout-minutes: 23
-        run: python3 tools/qa-presets-apple/simulator.py iPad
+        run: python3 tools/qa-presets-apple/simulator.py iPhone
       - name: Upload only synthetic picker screenshots
         if: ${{ !cancelled() && steps.host.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

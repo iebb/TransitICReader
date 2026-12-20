@@ -71,13 +71,13 @@ if free < 5:
 udid = create()
 try:
     simctl('bootstatus', udid, '-b', timeout=150)
-    test = 'testCompact' if phone else 'testTablet'
+    tests = ['testCompact', 'testAdultDesignTitles', 'testNarrowJapanesePicker'] if phone else ['testTablet']
     run = subprocess.run([
         'xcodebuild', '-quiet', 'test', '-sdk', 'iphonesimulator', '-project', work / 'PresetHost.xcodeproj',
         '-scheme', 'PresetHost', '-destination', f'platform=iOS Simulator,id={udid}',
         '-derivedDataPath', work / 'Derived', '-resultBundlePath', result,
         '-parallel-testing-enabled', 'NO', '-collect-test-diagnostics', 'never',
-        '-testLanguage', 'en', '-testRegion', 'US', f'-only-testing:PresetUITests/PresetUITests/{test}',
+        '-testLanguage', 'en', '-testRegion', 'US', *[f'-only-testing:PresetUITests/PresetUITests/{test}' for test in tests],
         'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO',
     ], timeout=1080)
 finally:
