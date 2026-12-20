@@ -1,0 +1,54 @@
+name: Preset search on Apple simulators
+
+on:
+  push:
+    branches: [ci/cardbal-presets-7009]
+    paths:
+      - '.github/workflows/qa-presets-apple.yml'
+      - 'tools/qa-presets-apple/**'
+      - 'ios/CardBal/**'
+      - 'design/cards/jp-ic/suica.png'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-presets-apple-7009
+  cancel-in-progress: false
+
+jobs:
+  picker:
+    if: github.event.deleted == false
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/qa-presets-apple
+            ios/CardBal
+            design/cards/jp-ic
+      - name: Prepare simulator-only host and synthetic offline wallet
+        id: host
+        timeout-minutes: 12
+        run: |
+          xcodebuild -version
+          python3 tools/qa-presets-apple/prepare.py
+      - name: Compact iPhone — search, clear, change tabs, select and reopen
+        timeout-minutes: 15
+        run: python3 tools/qa-presets-apple/simulator.py iPhone
+      - name: iPad — open and filter presets
+        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
+        timeout-minutes: 11
+        run: python3 tools/qa-presets-apple/simulator.py iPad
+      - name: Upload only synthetic picker screenshots
+        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apple-presets-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/presets-7009/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 1

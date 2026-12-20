@@ -1,0 +1,76 @@
+name: Verify preset builds
+on:
+  push:
+    branches: [ci/cardbal-presets-7009]
+    paths-ignore:
+      - '.github/workflows/qa-presets-apple.yml'
+      - '.github/workflows/qa-presets-android.yml'
+      - 'tools/qa-presets-apple/**'
+      - 'tools/qa-presets-android/**'
+      - 'android/app/src/androidTest/**'
+permissions:
+  contents: read
+jobs:
+  apple:
+    if: github.event.deleted == false
+    runs-on: xcode-27
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [ios, catalyst, tests]
+    name: ${{ matrix.lane }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/development/
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Prepare pinned resources
+        run: |
+          python3 -m tools.stations.build --source csv --target all --no-sync-android
+          python3 tools/octopus_config.py --output ios/CardBal/Resources/OctopusEnquiryConfig.plist
+      - name: Check catalogs, draft and production Swift tests
+        if: matrix.lane == 'tests'
+        run: |
+          python3 tools/localization.py --check
+          python3 - <<'PY'
+          import json, pathlib
+          base = pathlib.Path('docs/release-notes')
+          notes = json.loads((base / '2.8.2.json').read_text())
+          assert set(notes) == {'en-GB','ja','ko','zh-Hans'} and len(notes['en-GB']) <= 500
+          assert all(s and all(l.startswith('• ') for l in s.splitlines()) for s in notes.values())
+          assert 'CardBal-2.8.2-macOS.zip' in (base / 'macos-2.8.2.md').read_text()
+          PY
+          python3 -m unittest -v tests.runtime.test_remote_card_faces tests.runtime.test_localization
+      - name: Build iPhone and iPad app without signing or test injections
+        if: matrix.lane == 'ios'
+        run: |
+          xcodebuild -quiet -project CardBal.xcodeproj -scheme CardBal -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/Derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          app="$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator/CardBal.app"
+          test -s "$app/CardBal"
+          test -s "$app/cardbal_transit.sqlite"
+          for lang in en ja ko zh-Hans; do test -s "$app/$lang.lproj/Localizable.strings"; done
+      - name: Check unsigned Mac app for Intel and Apple silicon
+        if: matrix.lane == 'catalyst'
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -project CardBal.xcodeproj -scheme CardBal -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -archivePath "$RUNNER_TEMP/CardBal.xcarchive" -derivedDataPath "$RUNNER_TEMP/Derived" archive \
+            ENABLE_HARDENED_RUNTIME=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            ONLY_ACTIVE_ARCH=NO 'ARCHS=arm64 x86_64'
+          app="$RUNNER_TEMP/CardBal.xcarchive/Products/Applications/CardBal.app/Contents"
+          lipo "$app/MacOS/CardBal" -verify_arch arm64 x86_64
+          test -s "$app/Resources/cardbal_transit.sqlite"
+          for lang in en ja ko zh-Hans; do test -s "$app/Resources/$lang.lproj/Localizable.strings"; done
