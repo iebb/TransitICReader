@@ -7,7 +7,8 @@ on:
       - '.github/workflows/qa-routes-android.yml'
       - 'tools/qa-routes-apple/**'
       - 'tools/qa-routes-android/**'
-      - 'android/app/src/androidTest/**'
+      - 'android/**'
+      - '.github/workflows/qa-routes-core.yml'
 permissions:
   contents: read
 jobs:

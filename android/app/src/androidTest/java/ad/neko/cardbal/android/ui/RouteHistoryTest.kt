@@ -118,6 +118,11 @@ class RouteHistoryTest {
         val row = hasClickAction() and hasAnyDescendant(caption)
         val label = compose.onNode(caption, useUnmergedTree = true)
         val layout = readable(label)
+        val event = readable(compose.onNode(hasAnyAncestor(row) and hasText(tx.type), useUnmergedTree = true))
+        for (line in 0 until event.lineCount) {
+            val lineText = tx.type.substring(event.getLineStart(line), event.getLineEnd(line, visibleEnd = true))
+            assertTrue(lineText.trim().length > 1)
+        }
         if (wraps) {
             assertEquals(wrapped, layout.layoutInput.text.text)
             assertTrue(layout.lineCount > 1)
