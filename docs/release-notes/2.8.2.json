@@ -1,6 +1,6 @@
 {
-  "en-GB": "• T-money and EZL recognise more bus stops in Seoul, Gyeonggi, Incheon, Boseong and Suncheon.\n• China T-Union histories show more metro stations in Chengdu, Wuhan, Wuxi, Hefei and Jinan, plus two Shanghai ferry landings.\n• Lingnan Pass recognises more gates at Ezhangtan and Yijing Road in Guangzhou.",
-  "ja": "• T-moneyとEZLで、ソウル、京畿道、仁川、宝城、順天の対応バス停を追加しました。\n• 中国交通聯合カードの利用履歴に、成都、武漢、無錫、合肥、済南の地下鉄駅と上海の渡船乗り場2か所を追加しました。\n• 嶺南通で広州の鵝掌坦駅と逸景路駅の対応改札を追加しました。",
-  "ko": "• T-money와 EZL에서 서울, 경기, 인천, 보성, 순천의 버스 정류장을 더 많이 인식합니다.\n• 중국 교통연합 카드 이용 내역에 청두, 우한, 우시, 허페이, 지난의 지하철역과 상하이 페리 선착장 두 곳을 추가했습니다.\n• 링난통으로 광저우 어장탄역과 이징루역의 개찰구를 더 많이 인식합니다.",
-  "zh-Hans": "• T-money 和 EZL 可识别首尔、京畿道、仁川、宝城和顺天的更多公交站。\n• 交通联合卡交易记录新增成都、武汉、无锡、合肥、济南的地铁站和上海泰公线的两个渡口。\n• 岭南通可识别广州鹅掌坦站和逸景路站的更多闸机。"
+  "en-GB": "• T-money and EZL recognise more bus stops in Seoul, Gyeonggi, Incheon, Boseong and Suncheon.\n• China T-Union histories show more metro stations in Chengdu, Wuhan, Wuxi, Hefei and Jinan, plus two Shanghai ferry landings.\n• Lingnan Pass recognises more gates at Ezhangtan and Yijing Road in Guangzhou.\n• China T-Union histories now show English names for more stations, including Dengyun in Suzhou and Taipingqiao in Harbin.",
+  "ja": "• T-moneyとEZLで、ソウル、京畿道、仁川、宝城、順天の対応バス停を追加しました。\n• 中国交通聯合カードの利用履歴に、成都、武漢、無錫、合肥、済南の地下鉄駅と上海の渡船乗り場2か所を追加しました。\n• 嶺南通で広州の鵝掌坦駅と逸景路駅の対応改札を追加しました。\n• 中国交通聯合カードの利用履歴で、蘇州の登雲駅やハルビンの太平橋駅などに英語表記を追加しました。",
+  "ko": "• T-money와 EZL에서 서울, 경기, 인천, 보성, 순천의 버스 정류장을 더 많이 인식합니다.\n• 중국 교통연합 카드 이용 내역에 청두, 우한, 우시, 허페이, 지난의 지하철역과 상하이 페리 선착장 두 곳을 추가했습니다.\n• 링난통으로 광저우 어장탄역과 이징루역의 개찰구를 더 많이 인식합니다.\n• 중국 교통연합 카드 이용 내역에 쑤저우 덩윈역과 하얼빈 타이핑차오역 등의 영문 이름을 추가했습니다.",
+  "zh-Hans": "• T-money 和 EZL 可识别首尔、京畿道、仁川、宝城和顺天的更多公交站。\n• 交通联合卡交易记录新增成都、武汉、无锡、合肥、济南的地铁站和上海泰公线的两个渡口。\n• 岭南通可识别广州鹅掌坦站和逸景路站的更多闸机。\n• 交通联合卡交易记录新增苏州登云站、哈尔滨太平桥站等车站的英文名称。"
 }
