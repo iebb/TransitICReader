@@ -1,5 +1,17 @@
 package ad.neko.cardbal.android.ui
 
+import ad.neko.cardbal.android.data.DualCurrencyBalance
+import ad.neko.cardbal.android.data.HistoryPlace
+import ad.neko.cardbal.android.data.RawRecordExplanation
+import ad.neko.cardbal.android.data.RemoteCardFaces
+import ad.neko.cardbal.android.data.SavedCardRecord
+import ad.neko.cardbal.android.data.StationPoint
+import ad.neko.cardbal.android.data.StationReports
+import ad.neko.cardbal.android.data.StationRoute
+import ad.neko.cardbal.android.data.TransactionCategory
+import ad.neko.cardbal.android.data.TransitTransaction
+import ad.neko.cardbal.android.data.formatCardMoney
+import ad.neko.cardbal.android.data.formatTransactionAmount
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -15,6 +27,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,35 +38,34 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.DirectionsBus
-import androidx.compose.material.icons.filled.DirectionsBoat
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DirectionsBoat
+import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Train
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -62,7 +74,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -73,7 +84,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -81,9 +91,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -92,22 +107,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import ad.neko.cardbal.android.data.DualCurrencyBalance
-import ad.neko.cardbal.android.data.HistoryPlace
-import ad.neko.cardbal.android.data.RawRecordExplanation
-import ad.neko.cardbal.android.data.RemoteCardFaces
-import ad.neko.cardbal.android.data.SavedCardRecord
-import ad.neko.cardbal.android.data.StationPoint
-import ad.neko.cardbal.android.data.StationReports
-import ad.neko.cardbal.android.data.StationRoute
-import ad.neko.cardbal.android.data.TransactionCategory
-import ad.neko.cardbal.android.data.TransitTransaction
-import ad.neko.cardbal.android.data.formatCardMoney
-import ad.neko.cardbal.android.data.formatTransactionAmount
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
+import java.io.File
+import kotlin.math.roundToInt
 import org.maplibre.android.MapLibre
 import org.maplibre.android.annotations.IconFactory
 import org.maplibre.android.annotations.MarkerOptions
@@ -119,8 +121,6 @@ import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
-import java.io.File
-import kotlin.math.roundToInt
 
 data class MapViewportBounds(
     val north: Double,
@@ -160,7 +160,9 @@ fun CardDetailScreen(
     onCustomize: ((SavedCardRecord) -> SavedCardRecord) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    onDeleteRecord: ((TransitTransaction) -> Unit)? = null,
 ) {
+    var showCardFields by rememberSaveable { mutableStateOf(false) }
     var selectedRecord by remember { mutableStateOf<TransitTransaction?>(null) }
     val dualBalance = remember(card.applications) { DualCurrencyBalance.from(card.applications) }
     val listState = rememberLazyListState()
@@ -222,17 +224,17 @@ fun CardDetailScreen(
             card.balanceScopeNote?.let { note ->
                 item { Text(tr(note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
+            if (routePoints.size > 1) {
+                item { TransitRouteMap(points = routePoints, routes = routes, modifier = Modifier.fillMaxWidth()) }
+            }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AssistChip(onClick = {}, label = { Text(tr("${transactions.size} records")) })
-                    AssistChip(onClick = {}, label = { Text(tr("${routePoints.size} mapped stations")) })
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Text(tr("Transit records"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (transactions.isNotEmpty()) {
+                        Text(tr(if (transactions.size == 1) "1 record" else "${transactions.size} records"),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-            }
-            item {
-                TransitRouteMap(points = routePoints, routes = routes, modifier = Modifier.fillMaxWidth())
-            }
-            item {
-                Text(tr("Transit records"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             if (transactions.isEmpty()) {
                 item {
@@ -245,21 +247,18 @@ fun CardDetailScreen(
                 itemsIndexed(transactions, key = { index, tx -> "$index-${tx.rawData ?: "${tx.type}-${tx.recordNumber}"}" }) { _, tx ->
                     TransactionRow(
                         tx = tx,
-                        modifier = Modifier
-                            .padding(vertical = 3.dp)
-                            .clickable { selectedRecord = tx },
+                        modifier = Modifier.clickable { selectedRecord = tx },
                     )
                 }
             }
-            item {
-                Text(tr("Raw fields"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                card.resultFields.forEach { field ->
-                    DetailTextRow(field.title, field.value)
+            if (card.resultFields.isNotEmpty()) {
+                item {
+                    ExpandableRow("Card Details", showCardFields) { showCardFields = !showCardFields }
+                    if (showCardFields) card.resultFields.forEach { field -> DetailTextRow(field.title, field.value) }
                 }
             }
             item {
-                Text(tr("Station Data"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(tr("Station Data"), style = MaterialTheme.typography.titleLarge)
                 StationReportLink(onClick = {
                     reportStationCode = null
                     showStationReport = true
@@ -268,13 +267,19 @@ fun CardDetailScreen(
         }
     }
     selectedRecord?.let { tx ->
-        RecordRawBottomSheet(
+        RecordDetailSheet(
             tx = tx,
             explanation = rawExplanationFor(tx),
             onDismiss = { selectedRecord = null },
             onReportStation = {
                 reportStationCode = StationReports.prefilledStationCode(tx)
                 showStationReport = true
+            },
+            onDelete = onDeleteRecord?.let { delete ->
+                {
+                    selectedRecord = null
+                    delete(tx)
+                }
             },
         )
     }
@@ -345,9 +350,8 @@ fun RideMapSurface(
 fun TransactionRow(tx: TransitTransaction, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         val route = tx.historyPlace as? HistoryPlace.BusRoute
         Row(
@@ -377,7 +381,6 @@ fun TransactionRow(tx: TransitTransaction, modifier: Modifier = Modifier) {
                 tx.balanceAfter?.let {
                     Text(tr(formatCardMoney(it, tx.currencyCode, tx.fractionDigits)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (route == null) Text(tr("Raw"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
         }
         if (route != null) {
@@ -387,10 +390,7 @@ fun TransactionRow(tx: TransitTransaction, modifier: Modifier = Modifier) {
                 verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 tx.date?.let { Text(formatDate(it, tx.issuerTimeZone), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 BusRouteLabel(route)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(tx.terminalID.orEmpty(), modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                    Text(tr("Raw"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                }
+                tx.terminalID?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline) }
             }
         }
     }
@@ -419,77 +419,39 @@ fun TransitRouteMap(
     markerCardsByPointCode: Map<String, SavedCardRecord> = emptyMap(),
 ) {
     val content: @Composable () -> Unit = {
-        Column(
-            Modifier.padding(if (showContainer) 16.dp else 0.dp),
-            verticalArrangement = Arrangement.spacedBy(if (showContainer) 12.dp else 0.dp),
-        ) {
-            var zoomLevel by remember(points) { mutableIntStateOf(0) }
-            val visiblePoints = remember(points, zoomLevel) { points.visibleAtZoom(zoomLevel) }
-            val visibleCodes = remember(visiblePoints) { visiblePoints.mapTo(mutableSetOf()) { it.code } }
-            val visibleRoutes = remember(routes, visibleCodes) {
-                routes.filter { route ->
-                    val start = route.points.firstOrNull()?.code
-                    val end = route.points.lastOrNull()?.code
-                    start in visibleCodes || end in visibleCodes
-                }
-            }
-            if (showContainer) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    Text(tr("Ride map"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        tr("Visible ${visiblePoints.size}/${points.size} stations"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { zoomLevel = (zoomLevel - 1).coerceAtLeast(0) }, enabled = zoomLevel > 0) {
-                        Icon(Icons.Filled.Remove, contentDescription = tr("Zoom out"))
-                    }
-                    Text(tr(zoomLabel(zoomLevel)), style = MaterialTheme.typography.labelLarge)
-                    IconButton(onClick = { zoomLevel = (zoomLevel + 1).coerceAtMost(3) }, enabled = zoomLevel < 3) {
-                        Icon(Icons.Filled.Add, contentDescription = tr("Zoom in"))
-                    }
-                }
-            }
-            if (visiblePoints.size < 2) {
+        Column {
+            if (points.size < 2) {
                 Box(
                     Modifier.fillMaxWidth().then(if (showContainer) Modifier.height(220.dp) else Modifier.fillMaxSize()).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(if (showContainer) 8.dp else 0.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        tr(if (points.size < 2) "More resolved station records are needed to draw a route." else "Zoomed view has fewer than two visible stations."),
+                        tr("More resolved station records are needed to draw a route."),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             } else {
                 MapLibreRouteMap(
-                    points = visiblePoints,
-                    routes = visibleRoutes,
-                    modifier = if (showContainer) Modifier.fillMaxWidth().height(320.dp) else Modifier.fillMaxSize(),
+                    points = points,
+                    routes = routes,
+                    modifier = if (showContainer) Modifier.fillMaxWidth().height(260.dp) else Modifier.fillMaxSize(),
                     onViewportChanged = onViewportChanged,
                     markerCardsByPointCode = markerCardsByPointCode,
                 )
                 if (showContainer) {
                     Text(
                         tr("Map data © OpenStreetMap contributors"),
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        visiblePoints.take(8).forEach { point ->
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                Text(point.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
                 }
             }
         }
     }
     if (showContainer) {
-        Card(modifier = modifier, shape = RoundedCornerShape(8.dp)) { content() }
+        Card(modifier = modifier, shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) { content() }
     } else {
         Box(modifier.background(MaterialTheme.colorScheme.background)) { content() }
     }
@@ -618,7 +580,8 @@ private fun MapChip(
     val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
     Row(
         modifier = Modifier
-            .background(bg, RoundedCornerShape(4.dp))
+            .clip(CircleShape)
+            .background(bg)
             .then(if (onSwipeUp != null) Modifier.swipeUpAction(onSwipeUp) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -644,8 +607,8 @@ private fun MapBottomPanel(
     }
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column {
             if (panelMode != MapPanelMode.Collapsed) {
@@ -702,7 +665,7 @@ private fun MapStat(label: String, value: String, icon: ImageVector, isActive: B
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         Text(tr(value), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(tr(label), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -732,14 +695,18 @@ fun RawRecordExplanationView(explanation: RawRecordExplanation, modifier: Modifi
     }
 }
 
+/** One history record: what it says first, then its raw bytes on request. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RecordRawBottomSheet(
+internal fun RecordDetailSheet(
     tx: TransitTransaction,
     explanation: RawRecordExplanation?,
     onDismiss: () -> Unit,
-    onReportStation: () -> Unit,
+    onReportStation: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
 ) {
+    var showRaw by rememberSaveable(tx.rawData) { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
@@ -750,7 +717,11 @@ private fun RecordRawBottomSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                Text(tr(tx.type), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(tr(tx.type), style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(8.dp))
+                tx.date?.let { DetailTextRow("Date", formatDate(it, tx.issuerTimeZone)) }
+                if (tx.amountKnown && tx.amount != 0L) DetailTextRow("Amount", formatTransactionAmount(tx))
+                tx.balanceAfter?.let { DetailTextRow("Balance", formatCardMoney(it, tx.currencyCode, tx.fractionDigits)) }
                 val route = tx.historyPlace as? HistoryPlace.BusRoute
                 if (route != null) {
                     DetailTextRow("City", route.city)
@@ -760,32 +731,70 @@ private fun RecordRawBottomSheet(
                     Text("${tr("Location Code")}: ${route.cityCode} ${route.locationCode}", style = MaterialTheme.typography.bodySmall)
                     Text("${tr("Terminal ID")}: ${tx.terminalID ?: route.terminal}", style = MaterialTheme.typography.bodySmall)
                 } else {
-                    tx.location?.let {
-                        Text(tr(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    tx.location?.let { DetailTextRow("Location", it) }
+                    tx.terminalID?.let { DetailTextRow("Terminal ID", it) }
+                }
+            }
+            if (onReportStation != null) {
+                item {
+                    StationReportLink(onClick = onReportStation)
+                    Text(
+                        tr("Check any prefilled code before submitting. Station details appear on the public request list; card and device IDs stay private."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (tx.rawData != null) {
+                item { ExpandableRow("Raw Data", showRaw) { showRaw = !showRaw } }
+                if (showRaw) {
+                    item { HighlightedHexView(raw = tx.rawData, explanation = explanation) }
+                    item {
+                        if (explanation != null) {
+                            RawRecordExplanationView(explanation, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            Text(tr("No parser-specific explanation is available for this record yet."), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (onDelete != null) {
+                    item {
+                        TextButton(onClick = { confirmDelete = true }) {
+                            Text(tr("Delete Record"), color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
-            item {
-                StationReportLink(onClick = onReportStation)
-                Text(
-                    tr("Check any prefilled code before submitting. Station details appear on the public request list; card and device IDs stay private."),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            item {
-                HighlightedHexView(raw = tx.rawData.orEmpty(), explanation = explanation)
-            }
-            if (explanation != null) {
-                item {
-                    RawRecordExplanationView(explanation, modifier = Modifier.fillMaxWidth())
-                }
-            } else {
-                item {
-                    Text(tr("No parser-specific explanation is available for this record yet."), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
         }
+    }
+    if (confirmDelete && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(tr("Delete Record?")) },
+            text = { Text(tr("This removes the record from the app only. If it is still on the card, scanning the card again adds it back.")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDelete()
+                }) { Text(tr("Delete"), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("Cancel")) } },
+        )
+    }
+}
+
+/** A heading that shows or hides what follows it. */
+@Composable
+private fun ExpandableRow(title: String, expanded: Boolean, onToggle: () -> Unit) {
+    val state = tr(if (expanded) "Expanded" else "Collapsed")
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onToggle).heightIn(min = 48.dp)
+            .semantics { stateDescription = state },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(tr(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -889,13 +898,6 @@ private fun HighlightedHexView(raw: String, explanation: RawRecordExplanation?) 
     }
 }
 
-@Composable
-fun ClickableCardRow(card: SavedCardRecord, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier = modifier.swipeUpAction(onClick).clickable(onClick = onClick)) {
-        CompactCardRow(card)
-    }
-}
-
 fun Modifier.swipeUpAction(onSwipeUp: () -> Unit): Modifier = pointerInput(onSwipeUp) {
     var totalDrag = 0f
     detectVerticalDragGestures(
@@ -912,7 +914,8 @@ fun Modifier.swipeUpAction(onSwipeUp: () -> Unit): Modifier = pointerInput(onSwi
 private fun DetailTextRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(tr(label), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(tr(value), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(tr(value), Modifier.padding(start = 16.dp), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End,
+            maxLines = 3, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -945,30 +948,6 @@ private fun rawPalette(index: Int): Color = when (index % 8) {
     5 -> Color(0xFF8E24AA)
     6 -> Color(0xFF546E7A)
     else -> Color(0xFFC0A000)
-}
-
-private fun List<StationPoint>.visibleAtZoom(zoomLevel: Int): List<StationPoint> {
-    if (zoomLevel <= 0 || size <= 2) return this
-    val centerLat = map { it.latitude }.average()
-    val centerLon = map { it.longitude }.average()
-    val keepFraction = when (zoomLevel) {
-        1 -> 0.75
-        2 -> 0.50
-        else -> 0.30
-    }
-    val keepCount = kotlin.math.max(2, kotlin.math.ceil(size * keepFraction).toInt())
-    return sortedBy {
-        val dLat = it.latitude - centerLat
-        val dLon = it.longitude - centerLon
-        dLat * dLat + dLon * dLon
-    }.take(keepCount)
-}
-
-private fun zoomLabel(zoomLevel: Int): String = when (zoomLevel) {
-    0 -> "All"
-    1 -> "Region"
-    2 -> "Area"
-    else -> "Local"
 }
 
 internal const val OSM_RASTER_STYLE = """
@@ -1033,7 +1012,7 @@ private fun updateMapLibreRoute(
         map.addPolyline(
             PolylineOptions()
                 .addAll(routeLatLngs)
-                .color(AndroidColor.rgb(31, 107, 100))
+                .color(AndroidColor.rgb(0, 106, 103))
                 .width(5f),
         )
     }
@@ -1050,7 +1029,10 @@ private fun updateMapLibreRoute(
     if (latLngs.size >= 2) {
         val boundsBuilder = LatLngBounds.Builder()
         latLngs.forEach(boundsBuilder::include)
-        map.animateCamera(CameraUpdateFactory.newLatLngBounds(boundsBuilder.build(), 64))
+        // A pin stands above its point, so the top needs more room.
+        val density = context.resources.displayMetrics.density
+        val side = (24 * density).toInt()
+        map.animateCamera(CameraUpdateFactory.newLatLngBounds(boundsBuilder.build(), side, (52 * density).toInt(), side, side))
     } else {
         map.animateCamera(CameraUpdateFactory.newLatLngZoom(latLngs.first(), 12.0))
     }

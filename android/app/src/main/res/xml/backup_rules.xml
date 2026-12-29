@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and earlier; the same files as data_extraction_rules.xml. -->
+<full-backup-content>
+    <include domain="database" path="cards.sqlite" />
+    <include domain="database" path="cards.sqlite-wal" />
+    <include domain="file" path="CardFaces" />
+    <include domain="sharedpref" path="." />
+    <exclude domain="sharedpref" path="station_reports.xml" />
+    <exclude domain="sharedpref" path="air_crash_reports.xml" />
+</full-backup-content>

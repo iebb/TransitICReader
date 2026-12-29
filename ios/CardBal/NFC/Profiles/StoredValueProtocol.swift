@@ -143,7 +143,8 @@ enum StoredValueProtocol {
         Format(tag: 3, aid: 0xEF2014, family: "HSL", currency: "EUR"),
         Format(tag: 2, aid: 0xEF2011, family: "HSL", currency: "EUR"),
         Format(tag: 4, aid: 0xAB1000, family: "Waltti", currency: "EUR"),
-        Format(tag: 5, aid: 0xF21190, family: "Clipper", currency: "USD")
+        Format(tag: 5, aid: 0xF21190, family: "Clipper", currency: "USD"),
+        Format(tag: 6, aid: 0xF21030, family: "ORCA", currency: "USD")
     ]
 
     /// No authentication or write commands are issued. A matching AID alone is insufficient.
@@ -154,7 +155,7 @@ enum StoredValueProtocol {
             catch DesfireReadError.status { continue }
             var files: [UInt8: Data] = [:]
             var recordSizes: [UInt8: Int] = [:]
-            let wanted: [UInt8] = format.tag == 1 ? [7] : format.tag == 5 ? [2, 8, 14, 4] : [2, 8, 4, 1, 3]
+            let wanted: [UInt8] = format.tag == 1 ? [7] : format.tag == 5 ? [2, 8, 14, 4] : format.tag == 6 ? [4, 2, 3] : [2, 8, 4, 1, 3]
             for file in wanted {
                 do {
                     let result = try await session.readFile(file)
@@ -163,6 +164,15 @@ enum StoredValueProtocol {
                 } catch DesfireReadError.status { continue }
                 catch DesfireReadError.protectedFile { continue }
                 catch DesfireReadError.unsupportedFile { continue }
+            }
+            // The number of an ORCA card is in a separate application.
+            if format.tag == 6, !files.isEmpty {
+                do {
+                    try await session.selectApplication(0xFFFFFF)
+                    files[15] = try await session.readFile(15).data
+                } catch DesfireReadError.status {}
+                catch DesfireReadError.protectedFile {}
+                catch DesfireReadError.unsupportedFile {}
             }
             if let snapshot = parseFiles(tag: format.tag, files: files, recordSizes: recordSizes) { return snapshot }
         }
@@ -194,6 +204,16 @@ enum StoredValueProtocol {
                 }
             }
             metadata["scope"] = "Older DESFire generation; newer Clipper generations are not decoded"
+        } else if tag == 6 {
+            if let data = files[4], data.count >= 43 { balance = Bits(data).unsigned(41 * 8, 16).map(Int64.init) }
+            if let data = files[15], data.count >= 8 { serial = Bits(data).unsigned(4 * 8, 32).map(String.init) }
+            for (file, kind): (UInt8, UInt8) in [(2, 3), (3, 2)] {
+                guard let data = files[file], data.count % 48 == 0 else { continue }
+                for offset in stride(from: 0, to: data.count, by: 48) {
+                    records.append(envelope(tag: tag, kind: kind, index: offset / 48, data: data.subdata(in: offset..<(offset + 48))))
+                }
+            }
+            metadata["scope"] = "Original DESFire ORCA card"
         } else {
             if let data = files[2] {
                 balance = Bits(data).unsigned(0, 20).map(Int64.init)
@@ -276,6 +296,15 @@ enum StoredValueProtocol {
                 let from = bits.unsigned(160, 16) ?? 0, to = bits.unsigned(176, 16) ?? 0
                 location = "\(location ?? "Agency") · \(from) → \(to)"
             }
+        } else if item.tag == 6 {
+            guard item.data.count == 48, item.kind == 2 || item.kind == 3,
+                  let time = bits.unsigned(28, 32), time != 0, let value = bits.unsigned(120, 15) else { return nil }
+            zone = "America/Los_Angeles"
+            date = Double(time)
+            if item.kind == 2 { amount = Int64(value); kind = "reload"; label = "Reload" }
+            // Tapping off returns the unused part of the fare.
+            else if bits.unsigned(17 * 8, 8) == 7 { amount = Int64(value); label = "Tap off" }
+            else { amount = -Int64(value) }
         } else if item.kind == 2 {
             guard let day = bits.unsigned(20, 14), day != 0, let minute = bits.unsigned(34, 11),
                   let fare = bits.unsigned(45, 20) else { return nil }

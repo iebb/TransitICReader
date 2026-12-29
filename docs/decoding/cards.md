@@ -30,6 +30,7 @@ presentation logic.
 | Rakuten Edy | FeliCa | FeliCa | Balance, card number where available, and history. |
 | WAON | FeliCa | FeliCa | Balance, WAON number, points, and paired-block history. |
 | nanaco | FeliCa | FeliCa | Balance, points where available, metadata, and history. |
+| MOIBA, K-Cash | ISO 7816 | ISO 7816 | KRW balance and SFI `4` records; not checked on physical cards. |
 | T-money | ISO 7816 | ISO 7816 | KS X 6924 transaction records. |
 | U-Money | ISO 7816 | ISO 7816 | Issuer `01` plus a `16` serial prefix selects MNT and Ulaanbaatar time on both. |
 | EZL / Cashbee | ISO 7816 | ISO 7816 | KS X 6924 transaction records. |
@@ -39,7 +40,8 @@ presentation logic.
 | China T-Union | ISO 7816 | ISO 7816 | PBOC transaction records plus travel records on both platforms. |
 | Local 天府通 CPU | ISO 7816 / CCID | Not implemented | CNY cash purse, purchase/top-up history and dated monthly ride allocations; [format review](tianfutong.md). |
 | Newer Shenzhen Tong / Wuhan Tong | ISO 7816 / CCID | ISO-DEP | Local CNY balance, serial/validity and PBOC purchase/top-up history; Shenzhen Tong purchases name City Union stations. [Formats](china-local.md). |
-| 互通行 Shenzhen Tong + Octopus | FeliCa / ACR122U | NFC-F | Reads the printed Shenzhen Tong number offline and keeps it separate from the Octopus purse. [Format](china-local.md). |
+| Mainland China purses without a known name | External ISO 7816 reader | ISO-DEP | Local CNY balance, number and history read by file ID. [Format](china-local.md#purses-read-by-file-id). |
+| 互通行 Shenzhen Tong + Octopus | FeliCa / ACR122U | NFC-F | Reads the printed Shenzhen Tong number and CNY balance offline and keeps it separate from the Octopus purse. [Format](china-local.md). |
 | Lingnan Pass (岭南通 / 羊城通 CPU) | ISO 7816 / CCID | ISO-DEP | Local CNY balance from `PAY.TICL`, card number, expiry and member card (羊城通, 广佛通, …) from `PAY.APPY`, PBOC purchase/top-up history with city; pairs with Octopus on 岭南通·八达通 cards. [Format](china-local.md#lingnan-pass). |
 | Legacy Beijing Yikatong | External ISO 7816 / CCID | ISO-DEP | CNY balance and PBOC history. Short `OC` / `PBOC` names prevent built-in iPhone discovery. [Boundary](china-local.md#platform-boundary). |
 | Lisboa Viva / navegante Zapping | ISO 7816 / CCID | ISO-DEP | EUR Zapping counter, contract details and public entry/transfer/exit events; event amounts unavailable. [Format](lisboa-zapping.md). |
@@ -48,6 +50,7 @@ presentation logic.
 | Hanica (Hankyu / Hanshin Bus) | FeliCa | FeliCa | System 84A1, log 898F: dates and stop codes; JPY balance and fares only when exactly one known bus-platform layout makes the log self-consistent, otherwise recognised with the balance unconfirmed. |
 | CEPAS / NETS FlashPay / stored-value EZ-Link / concession | ISO/MIFARE | ISO-DEP | SGD balance and records; no SimplyGo backend balance. Named EZ-Link (CAN 100…), NETS FlashPay (111…) or Concession (8000–8009…); any other valid purse is shown as CEPAS. |
 | Opal / HSL / Waltti | DESFire | DESFire | Public purse, journey or ticket files according to the generation. |
+| ORCA | DESFire | DESFire | USD purse, trips and reloads. [Format](desfire-stored-value.md). |
 | Clipper | DESFire / Ultralight | DESFire / Ultralight | USD purse, trip/top-up history and mapped stations for the public DESFire format; disposable ticket state and validations. [Format](clipper.md). |
 | Macau Pass / 澳门通 | ISO 7816 / CCID | ISO-DEP | MOP purse, serial, validity and recent transaction records; optional T-Union companion. [Format](macau-pass.md). |
 | Madrid Tarjeta Transporte Público | DESFire + optional online read | DESFire + optional online read | Card, profile, pass and multi-trip ticket details through CRTM's service; local reading is impossible. [Format](madrid-ttp.md). |

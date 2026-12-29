@@ -676,8 +676,8 @@
 "Hold your iPhone near a transit card." = "iPhone을 교통카드에 가까이 대세요.";
 "Import" = "가져오기";
 "Import failed: %@" = "가져오기 실패: %@";
-"Imported %lld cards (%lld replaced)" = "카드 %lld개 가져옴 (%lld개 교체)";
-"Imported %lld cards (%lld replaced)." = "카드 %lld개 가져옴 (%lld개 교체).";
+"Imported %lld cards (%lld merged)" = "카드 %lld개 가져옴 (%lld개 병합)";
+"Imported %lld cards (%lld merged)." = "카드 %lld개 가져옴 (%lld개 병합).";
 "Imported faces" = "가져온 디자인";
 "Importing..." = "가져오는 중…";
 "Initial Selected AID" = "최초 선택 AID";
@@ -991,6 +991,7 @@
 "Octopus + %@" = "옥토퍼스 + %@";
 "Lingnan Pass" = "링난통";
 "Suzhou Citizen Card" = "쑤저우 시민카드";
+"Mainland Transit Card" = "중국 본토 교통카드";
 "Read with wallet PIN" = "전자지갑 PIN으로 읽기";
 "Wallet PIN" = "전자지갑 PIN";
 "Wallet PIN required" = "전자지갑 PIN 필요";
@@ -1217,3 +1218,10 @@
 "Subway" = "지하철";
 "Ticket Machine" = "발매기";
 "Second Card Number" = "두 번째 카드 번호";
+"Move Up" = "위로 이동";
+"Move Down" = "아래로 이동";
+"Delete Record" = "기록 삭제";
+"Delete Record?" = "이 기록을 삭제할까요?";
+"This removes the record from the app only. If it is still on the card, scanning the card again adds it back." = "앱에서만 삭제됩니다. 카드에 기록이 남아 있으면 카드를 다시 스캔할 때 다시 추가됩니다.";
+"Device Backup" = "기기 백업";
+"When device backup is on in Android Settings, it includes your cards, imported card faces and settings." = "Android 설정에서 기기 백업을 켜면 카드, 가져온 카드 앞면 및 설정이 포함됩니다.";

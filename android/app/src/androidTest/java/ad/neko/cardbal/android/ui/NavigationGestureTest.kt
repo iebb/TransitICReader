@@ -71,6 +71,7 @@ class CardDetailGestureTest {
     private fun text(key: String) = compose.activity.tr(key)
     private var renamedTo: String? = null
     private var deleted = false
+    private var deletedRecord: Int? = null
 
     private fun showDetails() {
         val transactions = List(60) { index ->
@@ -94,6 +95,7 @@ class CardDetailGestureTest {
                         onBack = { showingDetails = false },
                         onCustomize = { change -> renamedTo = change(testCard()).customTitle },
                         onDelete = { deleted = true },
+                        onDeleteRecord = { deletedRecord = it.recordNumber },
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -112,44 +114,48 @@ class CardDetailGestureTest {
         .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
 
     @Test
-    fun swipeUpOnTransactionsScrollsWithoutOpeningRawRecord() {
+    fun swipeUpOnTransactionsScrollsWithoutOpeningRecord() {
         showDetails()
         scrollToTransactions()
         val before = scrollPosition()
 
         compose.onNode(hasScrollAction()).performTouchInput { swipeUp() }
 
-        compose.onNodeWithText(text("Highlighted Hex")).assertDoesNotExist()
+        compose.onNodeWithText(text("Raw Data")).assertDoesNotExist()
         assertTrue("An upward finger drag must advance the list", scrollPosition() > before)
     }
 
     @Test
-    fun swipeDownOnTransactionsScrollsWithoutOpeningRawRecord() {
+    fun swipeDownOnTransactionsScrollsWithoutOpeningRecord() {
         showDetails()
         scrollToTransactions()
         val before = scrollPosition()
 
         compose.onNode(hasScrollAction()).performTouchInput { swipeDown() }
 
-        compose.onNodeWithText(text("Highlighted Hex")).assertDoesNotExist()
+        compose.onNodeWithText(text("Raw Data")).assertDoesNotExist()
         assertTrue("A downward finger drag must move toward earlier rows", scrollPosition() < before)
     }
 
     @Test
-    fun tappingTransactionOpensRawRecordAndBackStaysInCardDetails() {
+    fun tappingTransactionOpensRecordAndBackStaysInCardDetails() {
         showDetails()
         scrollToTransactions()
         compose.onNodeWithText("UI test record 20").performClick()
-        compose.onNodeWithText(text("Highlighted Hex")).assertIsDisplayed()
+        // The raw bytes stay folded away until asked for.
+        compose.onNodeWithText(text("Raw Data")).assertIsDisplayed()
+        compose.onNodeWithText(text("Highlighted Hex")).assertDoesNotExist()
+        compose.onNodeWithText(text("Raw Data")).performClick()
+        compose.onNodeWithText(text("Highlighted Hex")).assertExists()
 
         pressBack()
         compose.waitForIdle()
         // An expanded Material sheet may first return to its partial state.
-        if (compose.onAllNodes(hasText(text("Highlighted Hex"))).fetchSemanticsNodes().isNotEmpty()) {
+        if (compose.onAllNodes(hasText(text("Raw Data"))).fetchSemanticsNodes().isNotEmpty()) {
             pressBack()
         }
 
-        compose.onNodeWithText(text("Highlighted Hex")).assertDoesNotExist()
+        compose.onNodeWithText(text("Raw Data")).assertDoesNotExist()
         compose.onNodeWithText("Parent page").assertDoesNotExist()
         compose.onNodeWithContentDescription(text("Back")).assertIsDisplayed()
         assertFalse(compose.activity.isFinishing)
@@ -157,6 +163,21 @@ class CardDetailGestureTest {
         pressBack()
         compose.onNodeWithText("Parent page").assertIsDisplayed()
         assertFalse(compose.activity.isFinishing)
+    }
+
+    @Test
+    fun deletingARecordAsksForConfirmationFirst() {
+        showDetails()
+        scrollToTransactions()
+        compose.onNodeWithText("UI test record 20").performClick()
+        compose.onNodeWithText(text("Delete Record")).performClick()
+        compose.onNodeWithText(text("Cancel")).performClick()
+        assertEquals(null, deletedRecord)
+
+        compose.onNodeWithText(text("Delete Record")).performClick()
+        compose.onNodeWithText(text("Delete")).performClick()
+        assertEquals(20, deletedRecord)
+        compose.onNodeWithText(text("Delete Record")).assertDoesNotExist()
     }
 
     @Test
@@ -307,7 +328,7 @@ class AppBackNavigationTest {
 
     @Test
     fun backFromEachTopLevelTabReturnsToScan() {
-        for (name in listOf("Cards", "Map", "Settings")) {
+        for (name in listOf("Cards", "Map", "Cities", "Settings")) {
             tab(name).performClick()
             tab(name).assertIsSelected()
 
@@ -333,6 +354,20 @@ class AppBackNavigationTest {
     }
 
     @Test
+    fun backLeavesASettingsPageBeforeLeavingSettings() {
+        tab("Settings").performClick()
+        compose.onNodeWithText(text("Backup")).performClick()
+        compose.onNodeWithText(text("Device Backup")).assertIsDisplayed()
+
+        pressBack()
+
+        compose.onNodeWithText(text("Device Backup")).assertDoesNotExist()
+        tab("Settings").assertIsSelected()
+        pressBack()
+        tab("Scan").assertIsSelected()
+    }
+
+    @Test
     fun cardDetailsReturnToTheirSourceTab() {
         tab("Cards").performClick()
         compose.onNodeWithText("UI test card").performClick()
@@ -342,6 +377,8 @@ class AppBackNavigationTest {
         pressBack()
 
         tab("Cards").assertIsSelected()
+        // The card is still open, as it was left.
+        compose.onNodeWithText(text("Details")).assertIsDisplayed()
         scenario!!.onActivity { assertFalse(it.isFinishing) }
     }
 

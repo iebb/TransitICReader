@@ -10,7 +10,7 @@ from tools.paths import ROOT
 
 @unittest.skipUnless(shutil.which("swiftc"), "Requires Swift")
 class DesfireStoredValueTests(unittest.TestCase):
-    def test_wire_guards_and_all_five_layout_variants(self):
+    def test_wire_guards_and_all_six_layout_variants(self):
         main = r'''
 import Foundation
 struct Document: Decodable { let vectors: [Vector] }
@@ -113,8 +113,24 @@ func expectFailure(_ action: () async throws -> Void) async {
         if request[1] == 0x5A { selectedOnly += 1; return Data([0x91,0]) }
         return Data([0x91,0xF0])
     }
-    precondition(unknown == nil && selectedOnly == 5, "AID-only card accepted")
-    print("Verified five synthetic DESFire layouts, shared envelopes, timezones and guarded read transport")
+    let orca = document.vectors.first { $0.tag == 6 }!
+    var application = ""
+    let ridden = try await StoredValueProtocol.readFirst(mode: .wrapped) { request in
+        let body = [UInt8](request.dropFirst(5).dropLast())
+        if request[1] == 0x5A {
+            application = body.map { String(format: "%02X", $0) }.joined()
+            return Data([0x91, ["3010F2", "FFFFFF"].contains(application) ? 0 : 0xA0])
+        }
+        guard let file = body.first, (file == 15) == (application == "FFFFFF"), let hex = orca.files[String(file)] else { return Data([0x91, 0xF0]) }
+        let contents = bytes(hex)
+        if request[1] == 0xF5 { return Data([0, 0, 0xEE, 0xEE, UInt8(contents.count), 0, 0, 0x91, 0]) }
+        return contents + Data([0x91, 0])
+    }
+    precondition(ridden?.family == "ORCA" && ridden?.balanceMinor == 1250 && ridden?.serial == "12345678" && ridden?.rawTransactions.count == 3)
+    let rides = StoredValueProtocol.parseHistories(ridden!.rawTransactions, expectedFamily: "ORCA")
+    precondition(rides.map(\.amountMinor) == [-275, 50, 2000] && rides.map(\.label) == ["Journey", "Tap off", "Reload"])
+    precondition(unknown == nil && selectedOnly == 6, "AID-only card accepted")
+    print("Verified six synthetic DESFire layouts, shared envelopes, timezones and guarded read transport")
  }
 }
 '''
@@ -130,7 +146,7 @@ func expectFailure(_ action: () async throws -> Void) async {
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(executable), str(ROOT / "tests/runtime/fixtures/desfire_vectors.json")], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("Verified five synthetic", result.stdout)
+            self.assertIn("Verified six synthetic", result.stdout)
 
 
 if __name__ == "__main__":

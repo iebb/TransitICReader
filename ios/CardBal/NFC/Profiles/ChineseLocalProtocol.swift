@@ -16,6 +16,8 @@ enum ChineseLocalProtocol {
     enum Kind: String, CaseIterable {
         // Specific names before Beijing's generic short ones.
         case shenzhen, wuhan, lingnan, suzhou, beijing
+        /// A purse found by file ID whose application gives no name that identifies the issuer.
+        case unnamed
         var aids: [String] {
             switch self {
             case .shenzhen: return ["5041592E535A54"] // PAY.SZT
@@ -24,6 +26,7 @@ enum ChineseLocalProtocol {
             case .lingnan: return [Self.lingnanPurseAID, Self.lingnanInfoAID]
             case .suzhou: return ["535558494E2E4444463031"]
             case .beijing: return ["4F43", "50424F43"] // OC / PBOC (external readers on iOS)
+            case .unnamed: return []
             }
         }
         static let lingnanPurseAID = "5041592E5449434C" // PAY.TICL
@@ -32,14 +35,18 @@ enum ChineseLocalProtocol {
             switch self {
             case .shenzhen: return "Shenzhen Tong"; case .wuhan: return "Wuhan Tong"
             case .lingnan: return "Lingnan Pass"; case .beijing: return "Beijing Yikatong"
-            case .suzhou: return "Suzhou Citizen Card"
+            case .suzhou: return "Suzhou Citizen Card"; case .unnamed: return "Mainland Transit Card"
             }
         }
-        var city: String {
-            switch self { case .shenzhen: return "Shenzhen"; case .wuhan: return "Wuhan"; case .lingnan: return "Guangzhou"; case .suzhou: return "Suzhou"; case .beijing: return "Beijing" }
+        var city: String? {
+            switch self { case .shenzhen: return "Shenzhen"; case .wuhan: return "Wuhan"; case .lingnan: return "Guangzhou"; case .suzhou: return "Suzhou"; case .beijing: return "Beijing"; case .unnamed: return nil }
         }
         static func from(family: String) -> Kind? { allCases.first { $0.family.lowercased() == family.lowercased() } }
     }
+    /// The standard purse directory (DF 1001 of the master file), reported as the AID of a purse read there.
+    static let purseDF = "1001"
+    /// Applications with their own readers (T-Union, City Union, Macau Pass, Tianfu Tong). On such a card DF 1001 is not another purse.
+    private static let otherPurses = ["A000000632010105", "A00000000386980701", "B0C4C3C5CDA8C7AEB0FC", "D156000015B9ABB9B2D3A6D3C3"]
     /// Lingnan Pass member cards by issuer code (byte 49 of the PAY.APPY details), with their issuing city.
     /// Codes and names as Trip Reader shows them; see docs/decoding/china-local.md.
     static let lingnanIssuers: [Int: (card: String, city: String)] = [
@@ -78,6 +85,13 @@ enum ChineseLocalProtocol {
         // Bit 31 is a flag. The remaining 31 bits are signed (overdrafts exist).
         let value = uint(bytes) & 0x7FFFFFFF
         return value & 0x40000000 == 0 ? value : value - 0x80000000
+    }
+    /// Fen from an older Shenzhen Tong purse block: tenths of a yuan, stored 350 above the balance as Octopus once did.
+    static func shenzhenFeliCaBalanceMinor(_ block: Data) -> Int64? {
+        guard block.count == 16 else { return nil }
+        let stored = block.prefix(4).reduce(Int64(0)) { ($0 << 8) | Int64($1) }
+        // Outside any purse limit, the block holds something else.
+        return (1...100_000).contains(stored) ? (stored - 350) * 10 : nil
     }
     static func history(_ bytes: Data, kind: Kind? = nil) -> History? {
         let amountOffset = kind == .suzhou ? 6 : 5
@@ -120,6 +134,56 @@ enum ChineseLocalProtocol {
             let name = unhex(aid)
             return await command(Data([0, 0xA4, 4, 0, UInt8(name.count)]) + name + Data([0]))
         }
+        /// Ledger records from the current application, or `first` if its record 1 was already read.
+        func ledger(_ recordP2: UInt8, first: Data?) async -> [Record] {
+            var records: [Record] = []
+            for number in 1...30 {
+                let payload = number == 1 ? first : await command(Data([0, 0xB2, UInt8(number), recordP2, 23]))
+                guard let bytes = payload, bytes.count == 23, !bytes.allSatisfy({ $0 == 0 || $0 == 255 }) else { break }
+                records.append(Record(number: number, data: bytes))
+            }
+            return records
+        }
+        var named: Kind?
+        /// The purse of a card that answers by file ID rather than by application name: master file
+        /// 3F00, then DF 1001. Beijing cards keep their details in the master file.
+        func readByFileID() async -> Result? {
+            guard named == nil || named == .shenzhen || named == .beijing else { return nil }
+            for aid in otherPurses where await select(aid) != nil { return nil }
+            if await command(Data([0, 0xA4, 0, 0, 2, 0x3F, 0, 0])) == nil {
+                guard await select("315041592E5359532E4444463031") != nil else {
+                    log?("Purse by file ID: master file \(status)")
+                    return nil
+                }
+            }
+            func file(_ sfi: Int) async -> Data? { await command(Data([0, 0xB0, UInt8(0x80 | sfi), 0, 0])) }
+            func complete(_ details: (serial: String?, issue: String?, expiry: String?)) -> Bool {
+                details.serial != nil && details.issue != nil && details.expiry != nil
+            }
+            let beijingInfo = await file(4)
+            let beijing = metadata(kind: .beijing, info: beijingInfo, serialFile: nil, validityFile: nil, selection: Data())
+            guard let selection = await command(Data([0, 0xA4, 0, 0, 2, 0x10, 1, 0])) else {
+                log?("Purse by file ID: DF 1001 \(status)")
+                return nil
+            }
+            let dfName = tlv(0x84, in: selection).map(hex)
+            let kind: Kind = complete(beijing) ? .beijing
+                : named == .shenzhen || dfName.map(Kind.shenzhen.aids.contains) == true ? .shenzhen : .unnamed
+            let info = kind == .beijing ? beijingInfo : await file(0x15)
+            let details = kind == .beijing ? beijing
+                : metadata(kind: kind, info: info, serialFile: nil, validityFile: nil, selection: selection)
+            log?("Purse by file ID: DF 1001 named \(dfName.map(name) ?? "nothing"); details " + (complete(details) ? "complete" : "incomplete"))
+            // DF 1001 is common to many PBOC cards, so an unnamed one needs a complete details file.
+            guard kind != .unnamed || complete(details),
+                  let balance = await command(Data([0x80, 0x5C, 0, 2, 4])), let minor = balanceMinor(balance) else { return nil }
+            var first = await command(Data([0, 0xB2, 1, 0xC4, 23]))
+            if first == nil { first = await command(Data([0, 0xB2, 1, 0xC4, 0])) }
+            let records = await ledger(0xC4, first: first)
+            log?("\(kind.family): read by file ID; \(records.count) record(s)")
+            return Result(kind: kind, aid: purseDF, selection: selection, balance: balance, balanceMinor: minor,
+                          serial: details.serial, issueDate: details.issue, expiryDate: details.expiry,
+                          files: info.map { [File(sfi: kind == .beijing ? 4 : 0x15, data: $0)] } ?? [], records: records)
+        }
         for kind in kinds {
             // Lingnan Pass keeps its details in PAY.APPY: SFI 15 (Trip Reader reads all 70 bytes), else the
             // shorter FCI tag 9F0C copy that NFSee reads.
@@ -140,6 +204,7 @@ enum ChineseLocalProtocol {
                     log?("\(kind.family): SELECT \(name(aid)) \(status)")
                     continue
                 }
+                if named == nil { named = kind }
                 var usesPurseDF = false
                 let suzhouInfo = kind == .suzhou ? await command(Data([0, 0xB0, 0x95, 0, 0])) : nil
                 var balanceCommand = Data([0x80, 0x5C, 0, kind == .suzhou ? 1 : 2, 4])
@@ -205,24 +270,19 @@ enum ChineseLocalProtocol {
                 if kind == .beijing && (metadata.serial == nil || metadata.issue == nil || metadata.expiry == nil) { continue }
                 if kind != .suzhou { _ = await select(aid) }
                 if usesPurseDF { _ = await command(Data([0, 0xA4, 0, 0, 2, 0x10, 1, 0])) }
-                var records: [Record] = []; var recordP2: UInt8 = 0xC4
-                for number in 1...30 {
-                    var payload = await command(Data([0, 0xB2, UInt8(number), recordP2, 23]))
-                    if number == 1, payload == nil, kind != .suzhou {
-                        for path in [Data([0x10, 1, 0, 0x18]), Data([0, 0x18])] {
-                            _ = await select(aid)
-                            if await command(Data([0, 0xA4, 8, 0, UInt8(path.count)]) + path + Data([0])) != nil {
-                                recordP2 = 4
-                                payload = await command(Data([0, 0xB2, 1, recordP2, 23]))
-                                if payload != nil { break }
-                            }
+                var recordP2: UInt8 = 0xC4
+                var firstRecord = await command(Data([0, 0xB2, 1, recordP2, 23]))
+                if firstRecord == nil, kind != .suzhou {
+                    for path in [Data([0x10, 1, 0, 0x18]), Data([0, 0x18])] {
+                        _ = await select(aid)
+                        if await command(Data([0, 0xA4, 8, 0, UInt8(path.count)]) + path + Data([0])) != nil {
+                            recordP2 = 4
+                            firstRecord = await command(Data([0, 0xB2, 1, recordP2, 23]))
+                            if firstRecord != nil { break }
                         }
                     }
-                    guard let bytes = payload else { break }
-                    guard bytes.count == 23 else { break }
-                    if bytes.allSatisfy({ $0 == 0 || $0 == 255 }) { break }
-                    records.append(Record(number: number, data: bytes))
                 }
+                let records = await ledger(recordP2, first: firstRecord)
                 log?("\(kind.family): read from \(name(aid)); \(records.count) record(s)"
                      + (metadata.serial == nil ? ", no card number" : "") + (info == nil ? ", no details file" : ""))
                 var result = Result(kind: kind, aid: aid, selection: selection, balance: minor == nil ? nil : balance, balanceMinor: minor,
@@ -236,7 +296,7 @@ enum ChineseLocalProtocol {
                 return result
             }
         }
-        return nil
+        return kinds.contains(.unnamed) ? await readByFileID() : nil
     }
     private static func metadata(kind: Kind, info: Data?, serialFile: Data?, validityFile: Data?,
                                  selection: Data) -> (serial: String?, issue: String?, expiry: String?) {
@@ -265,6 +325,9 @@ enum ChineseLocalProtocol {
             }
         case .wuhan: if let serialFile, serialFile.count >= 5, validSerial(Data(serialFile.prefix(5))) { serial = hex(Data(serialFile.prefix(5))) }
         case .beijing: if let info, info.count >= 32, validSerial(Data(info.prefix(8))) { serial = hex(Data(info.prefix(8))) }
+        case .unnamed:
+            // The whole card-number field; how an unknown issuer prints it is not known.
+            if let info, info.count >= 28, validSerial(info.subdata(in: 10..<20)) { serial = hex(info.subdata(in: 10..<20)) }
         case .lingnan:
             // Card number: bytes 11-15 of the details (NFSee, Trip Reader).
             if let info, info.count >= 16 {

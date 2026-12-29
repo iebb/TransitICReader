@@ -25,6 +25,27 @@ class FeliCaProtocolTest {
         assertArrayEquals(byteArrayOf(16, 6, *otherIdm, 1, 9, 0, 1, 0x80.toByte(), 0), commands.last())
     }
 
+    @Test fun olderShenzhenTongNeedsItsNumberOrAPlausiblePurse() {
+        val number = "0100000000000000DEADBEEF15CD5B07".hexToBytes()
+        fun purse(value: String) = value.hexToBytes() + ByteArray(12)
+        fun read(vararg blocks: ByteArray?): ad.neko.cardbal.android.data.TransitCardSnapshot? {
+            val replies = ArrayDeque(listOf(pollingResponse(otherIdm, "8005")) + blocks.map { it?.let { readResponse(otherIdm, it) } ?: byteArrayOf(2, 0xFF.toByte()) })
+            return shenzhenSnapshot(FeliCaProtocol(firstIdm) { replies.removeFirst() }, kotlinx.datetime.Instant.fromEpochSeconds(0))
+        }
+        assertEquals(3250L, shenzhenBalanceMinor(purse("000002A3")))
+        assertEquals(-3500L + 10, shenzhenBalanceMinor(purse("00000001")))
+        assertNull(shenzhenBalanceMinor(purse("00000000"))); assertNull(shenzhenBalanceMinor(purse("FFFFFFFF")))
+        val full = read(number, purse("000002A3"))!!
+        assertEquals("Shenzhen Tong", full.cardFamily); assertEquals("123456789", full.realSerialNumber); assertNotNull(full.balanceText)
+        assertNull(read(number, null)!!.balanceText)
+        assertNull(read(null, purse("000002A3"))!!.realSerialNumber)
+        assertNull(read(null, ByteArray(16)))
+        // A card without system 8005 is not asked for the purse.
+        var exchanges = 0
+        assertNull(shenzhenSnapshot(FeliCaProtocol(firstIdm) { exchanges++; byteArrayOf(2, 0xFF.toByte()) }, kotlinx.datetime.Instant.fromEpochSeconds(0)))
+        assertEquals(1, exchanges)
+    }
+
     @Test fun secondSystemReadUsesTheIdmReturnedByItsPollingResponse() {
         val commands = mutableListOf<ByteArray>()
         val replies = ArrayDeque(listOf(
@@ -39,6 +60,30 @@ class FeliCaProtocolTest {
         assertArrayEquals(otherIdm, commands.last().copyOfRange(2, 10))
         assertArrayEquals(otherIdm, protocol.idm)
         assertArrayEquals("1713".hexToBytes(), commands.last().copyOfRange(11, 13))
+    }
+
+    @Test fun listedSystemsSurviveAnUnsettledFirstPoll() {
+        val commands = mutableListOf<ByteArray>()
+        val replies = ArrayDeque(listOf(
+            byteArrayOf(2, 0xFF.toByte()), pollingResponse(otherIdm, "0003"),
+            byteArrayOf(15, 0x0D, *otherIdm, 2, 0, 3, 0xFE.toByte(), 0),
+        ))
+        val protocol = FeliCaProtocol(firstIdm) { commands.add(it); replies.removeFirst() }
+        assertEquals(listOf("0003", "FE00"), protocol.listedSystemCodes("0003"))
+        assertEquals(3, commands.size)
+        assertEquals(emptyList<String>(), FeliCaProtocol(firstIdm) { byteArrayOf(2, 0xFF.toByte()) }.listedSystemCodes("0003"))
+        assertEquals(emptyList<String>(), FeliCaProtocol(firstIdm) { error("No system to poll") }.listedSystemCodes(""))
+        // A Suica is not asked for Indonesian or Shenzhen systems; an Octopus may still be a 互通行.
+        assertFalse(mayHaveFeliCaSystem("8005", listOf("0003", "FE00"))); assertFalse(mayHaveFeliCaSystem("90B7", listOf("0003")))
+        assertTrue(mayHaveFeliCaSystem("0003", listOf("0003", "FE00"))); assertTrue(mayHaveFeliCaSystem("8005", listOf("8008")))
+    }
+
+    @Test fun onlyARandomIdentifierCountsAsAPhone() {
+        val iso = arrayOf(android.nfc.tech.IsoDep::class.java.name)
+        assertTrue(CardBalNfcReader.isPhoneWithoutTransitCard("08048457".hexToBytes(), iso))
+        assertFalse(CardBalNfcReader.isPhoneWithoutTransitCard("04048457".hexToBytes(), iso))
+        assertFalse(CardBalNfcReader.isPhoneWithoutTransitCard("08048457010203".hexToBytes(), iso))
+        assertFalse(CardBalNfcReader.isPhoneWithoutTransitCard("08048457".hexToBytes(), arrayOf(android.nfc.tech.NfcA::class.java.name)))
     }
 
     @Test fun failedPollingCannotReuseAnOldSelection() {

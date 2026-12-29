@@ -645,8 +645,8 @@
 "IDm" = "IDm";
 "Import" = "Import";
 "Import failed: %@" = "Import failed: %@";
-"Imported %lld cards (%lld replaced)" = "Imported %lld cards (%lld replaced)";
-"Imported %lld cards (%lld replaced)." = "Imported %lld cards (%lld replaced).";
+"Imported %lld cards (%lld merged)" = "Imported %lld cards (%lld merged)";
+"Imported %lld cards (%lld merged)." = "Imported %lld cards (%lld merged).";
 "Imported faces" = "Imported faces";
 "Importing..." = "Importing...";
 "Initial Selected AID" = "Initial Selected AID";
@@ -988,6 +988,7 @@
 "Octopus + %@" = "Octopus + %@";
 "Lingnan Pass" = "Lingnan Pass";
 "Suzhou Citizen Card" = "Suzhou Citizen Card";
+"Mainland Transit Card" = "Mainland Transit Card";
 "Read with wallet PIN" = "Read with wallet PIN";
 "Wallet PIN" = "Wallet PIN";
 "Wallet PIN required" = "Wallet PIN required";
@@ -1214,3 +1215,10 @@
 "Subway" = "Subway";
 "Ticket Machine" = "Ticket Machine";
 "Second Card Number" = "Second Card Number";
+"Move Up" = "Move Up";
+"Move Down" = "Move Down";
+"Delete Record" = "Delete Record";
+"Delete Record?" = "Delete Record?";
+"This removes the record from the app only. If it is still on the card, scanning the card again adds it back." = "This removes the record from the app only. If it is still on the card, scanning the card again adds it back.";
+"Device Backup" = "Device Backup";
+"When device backup is on in Android Settings, it includes your cards, imported card faces and settings." = "When device backup is on in Android Settings, it includes your cards, imported card faces and settings.";

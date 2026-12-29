@@ -272,6 +272,8 @@
     <string name="text_e2d0a54968ead24e" formatted="false">"削除"</string>
     <string name="text_48f85536038b050d" formatted="false">"カードを削除"</string>
     <string name="text_9f14587451c13abc" formatted="false">"カードを削除しますか？"</string>
+    <string name="text_642c3a02dbd84b6f" formatted="false">"記録を削除"</string>
+    <string name="text_acb7c3f6df8cc3d5" formatted="false">"この記録を削除しますか？"</string>
     <string name="text_7fbc8646450aba3a" formatted="false">"デモ — カードはスキャンされていません"</string>
     <string name="text_2fbb5864e74f8775" formatted="false">"入金機"</string>
     <string name="text_9a6c688942fe0d79" formatted="false">"デザインタイプ"</string>
@@ -281,6 +283,7 @@
     <string name="text_6f7c506d045e506d" formatted="false">"開発者モード"</string>
     <string name="text_a872b532132f2225" formatted="false">"開発者向け読み取り可能ブロック"</string>
     <string name="text_6ba0bdeccb426d7b" formatted="false">"端末"</string>
+    <string name="text_ab3728cb1a79b856" formatted="false">"端末のバックアップ"</string>
     <string name="text_10a991731606be91" formatted="false">"端末番号"</string>
     <string name="text_cb72ec985b5f3d75" formatted="false">"割引"</string>
     <string name="text_1eb0024aa4d4c21e" formatted="false">"割引入場"</string>
@@ -399,8 +402,8 @@
     <string name="text_c7ab9b05afa9c446" formatted="false">"バックアップを読み込む"</string>
     <string name="text_488e323f0c7979c8" formatted="false">"Trip Reader のバックアップを読み込む"</string>
     <string name="text_02ae3fa8e3baeb17" formatted="false">"読み込みに失敗しました：%@"</string>
-    <string name="text_4b28b7aa1c1f09bd" formatted="false">"%lld 枚のカードを読み込みました（%lld 枚を置換）"</string>
-    <string name="text_5fca26fb1c3cded8" formatted="false">"%lld 枚のカードを読み込みました（%lld 枚を置換）。"</string>
+    <string name="text_a062e9b19284361f" formatted="false">"%lld 枚のカードを読み込みました（%lld 枚を統合）"</string>
+    <string name="text_6c1f24436d229666" formatted="false">"%lld 枚のカードを読み込みました（%lld 枚を統合）。"</string>
     <string name="text_a3140f62fb2b27eb" formatted="false">"Trip Reader から %lld 枚のカードと %lld 件の記録を読み込みました。"</string>
     <string name="text_a5920e6affcc1e60" formatted="false">"読み込んだデザイン"</string>
     <string name="text_e3f47e37659ec981" formatted="false">"写真を読み込み中…"</string>
@@ -490,6 +493,7 @@
     <string name="text_e2ab0d74b23c5a80" formatted="false">"Macau Pass のデコードは TU-Reader（MIT）を基にしています。Copyright 2026 HaoTian22。"</string>
     <string name="text_4da173f153f4f59b" formatted="false">"マドリードのオンライン読み取り"</string>
     <string name="text_6ead8d1d6f1c6445" formatted="false">"磁気券購入"</string>
+    <string name="text_770ff63800eeec2b" formatted="false">"中国本土の交通カード"</string>
     <string name="text_b31d6d779f9863c2" formatted="false">"カードデザインを管理"</string>
     <string name="text_b0b9fe24ffa96291" formatted="false">"手動"</string>
     <string name="text_be176b0015c424b7" formatted="false">"地図"</string>
@@ -511,6 +515,8 @@
     <string name="text_f42007b6c2eefbbc" formatted="false">"月間乗車回数（%@）"</string>
     <string name="text_91de94d82c99d8a7" formatted="false">"追加情報（任意）"</string>
     <string name="text_3e79aa76da420fcc" formatted="false">"経路の描画には、駅を特定できる履歴がさらに必要です。"</string>
+    <string name="text_b58330ac25057a44" formatted="false">"下へ移動"</string>
+    <string name="text_1359626e7b696434" formatted="false">"上へ移動"</string>
     <string name="text_06eab011be32929d" formatted="false">"新カードへ移行"</string>
     <string name="text_ff0f72fc068a14e9" formatted="false">"NFC 有効"</string>
     <string name="text_eb3dae4cfb113b21" formatted="false">"NFC 待機中"</string>
@@ -896,6 +902,7 @@
     <string name="text_6e4fca06cde37767" formatted="false">"このファイルは Trip Reader のバックアップではありません。"</string>
     <string name="text_fba91e7f0a3d5305" formatted="false">"このペイロードは READ RECORD が返した APDU の履歴本体から状態ワード 9000 を除いたものです。"</string>
     <string name="text_3d29af7acd545723" formatted="false">"このリーダーは必要なカードコマンドに対応していません。FeliCaの読み取りにはACR122U互換のリーダーが必要です。"</string>
+    <string name="text_208ec2b39b13f13d" formatted="false">"アプリからのみ削除されます。カードに記録が残っている場合は、もう一度読み取ると再び追加されます。"</string>
     <string name="text_c5ecdc4884ed95fe" formatted="false">"保存したカードをウォレットから削除します。"</string>
     <string name="text_567a8b5f8f5ce3c5" formatted="false">"チケット"</string>
     <string name="text_ae63e705a5a8c2d8" formatted="false">"チケットの種類"</string>
@@ -1008,6 +1015,7 @@
     <string name="text_f14334788e02b975" formatted="false">"ウォレットの順序"</string>
     <string name="text_37d8db490c1ebf33" formatted="false">"何が起きましたか？ どんな機能があるとよいですか？"</string>
     <string name="text_eaf88324289db8ab" formatted="false">"共有されるデータ"</string>
+    <string name="text_00658f9010f3ed9b" formatted="false">"Androidの設定で端末のバックアップをオンにすると、カード、読み込んだ券面、設定も含まれます。"</string>
     <string name="text_582785219fc2383e" formatted="false">"有効にすると、KS X 6924 のスキャンは読み取り専用 APDU ですべての SFI を調べ、読み取り可能な全レコードと short-EF バイナリブロックを Raw Data に保存します。スキャンには時間がかかります。"</string>
     <string name="text_41c3b1fb208c5473" formatted="false">"有効にすると、対象の T-money・EZL/Cashbee の読み取り時に形式解析用の技術的な乗車記録を送信します。送信項目はカード ID と生バイトの重複排除用ハッシュ、カード ID のハッシュ、カード ID の末尾 4 文字、バイト 0x05–0x08、0x09–0x0A、生バイト全体です。HTTPS で送信し、いつでも無効にできます。"</string>
     <string name="text_9de81a1cc729b72a" formatted="false">"窓口控除"</string>

@@ -248,7 +248,7 @@ func masked(_ value: String?) -> String { value.map { String(repeating: "•", c
         wallet.cards = [local]
         wallet.deletedCards = ["ISO7816|3104100012345678901": .distantPast]
         let result = try wallet.importSnapshots(plan.snapshots)
-        check(result.imported == 2 && result.replaced == 1 && wallet.cards.count == 2, "Matching card was duplicated")
+        check(result.imported == 2 && result.merged == 1 && wallet.cards.count == 2, "Matching card was duplicated")
         check(wallet.deletedCards.isEmpty, "An explicit import did not restore a deleted card")
         let kept = wallet.cards.first { $0.customTitle == "Commute" }!
         check(kept.id == local.id && kept.order == 3, "Import replaced the local card's identity or place")

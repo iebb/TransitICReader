@@ -8,7 +8,7 @@ import org.junit.Test
 class StoredValueProtocolTest {
     private fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
-    @Test fun allFiveLayoutsUseTheSameInventedFilesAndEnvelopeContractAsSwift() {
+    @Test fun allSixLayoutsUseTheSameInventedFilesAndEnvelopeContractAsSwift() {
         val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
             .first { File(it, "tests/runtime/fixtures/desfire_vectors.json").isFile }
         val document = Json.parseToJsonElement(File(root, "tests/runtime/fixtures/desfire_vectors.json").readText()).jsonObject
@@ -99,12 +99,34 @@ class StoredValueProtocolTest {
         assertEquals(24, file.data.size)
     }
 
+    @Test fun orcaNumberComesFromItsOwnApplicationAndTapOffsAreReturned() {
+        val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+            .first { File(it, "tests/runtime/fixtures/desfire_vectors.json").isFile }
+        val files = Json.parseToJsonElement(File(root, "tests/runtime/fixtures/desfire_vectors.json").readText()).jsonObject["vectors"]!!
+            .jsonArray.map { it.jsonObject }.first { it["tag"]!!.jsonPrimitive.int == 6 }["files"]!!.jsonObject
+        var application = ""
+        val card = StoredValueProtocol.readFirst(DesfireReadSession.WireMode.WRAPPED) { request ->
+            if ((request[1].toInt() and 255) == 0x5a) {
+                application = request.copyOfRange(5, 8).joinToString("") { "%02X".format(it) }
+                return@readFirst bytes(if (application in setOf("3010F2", "FFFFFF")) "9100" else "91A0")
+            }
+            val number = request[5].toInt()
+            val contents = files[number.toString()]?.jsonPrimitive?.content?.let(::bytes)
+            if (contents == null || (number == 15) != (application == "FFFFFF")) return@readFirst bytes("91F0")
+            if ((request[1].toInt() and 255) == 0xf5) bytes("0000EEEE%02X00009100".format(contents.size)) else contents + bytes("9100")
+        }!!
+        assertEquals("ORCA", card.family); assertEquals(1250L, card.balanceMinor); assertEquals("12345678", card.serial)
+        val rides = StoredValueProtocol.parseHistories(card.rawTransactions, "ORCA")
+        assertEquals(listOf(-275L, 50L, 2000L), rides.map { it.amountMinor })
+        assertEquals(listOf("Journey", "Tap off", "Reload"), rides.map { it.label })
+    }
+
     @Test fun noIdOnlySupportNoGuessedDatesAndNoInvalidEnvelopeAcceptance() {
         var selections = 0
         val card = StoredValueProtocol.readFirst(DesfireReadSession.WireMode.WRAPPED) {
             if ((it[1].toInt() and 255) == 0x5a) { selections++; bytes("9100") } else bytes("91F0")
         }
-        assertNull(card); assertEquals(5, selections)
+        assertNull(card); assertEquals(6, selections)
         assertNull(StoredValueProtocol.parseFiles(5, mapOf(8 to byteArrayOf(0,1,2,3,4))))
         assertNull(StoredValueProtocol.parseFiles(1, mapOf(7 to ByteArray(15))))
         assertNull(StoredValueProtocol.parseHistory("not hex"))

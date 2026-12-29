@@ -1,5 +1,6 @@
 package ad.neko.cardbal.android.nfc
 
+import ad.neko.cardbal.android.data.SavedCardRecord
 import ad.neko.cardbal.android.data.TransitApplication
 import ad.neko.cardbal.android.util.hexString
 import ad.neko.cardbal.android.util.hexToBytes
@@ -94,6 +95,64 @@ class ChineseLocalDecoderTest {
         }
         assertNull(ChineseLocalDecoder.decodeRecord(ByteArray(23)))
         assertNull(ChineseLocalDecoder.decodeRecord(ByteArray(22)))
+    }
+
+    /** A card that knows its files only by ID: details in the master file or in DF 1001. */
+    private fun fileIDCard(masterInfo: String?, purseInfo: String?, fci: String = "", names: Set<String> = emptySet(),
+                           commands: MutableList<String> = mutableListOf()): (ByteArray) -> ByteArray {
+        var file = ""
+        return { command ->
+            commands.add(command.hexString())
+            when (command.hexString()) {
+                "00A40000023F0000" -> { file = "mf"; success }
+                "00A4000002100100" -> if (file == "mf") { file = "purse"; fci.hexToBytes() + success } else missing
+                "00B0840000" -> masterInfo?.takeIf { file == "mf" }?.hexToBytes()?.plus(success) ?: missing
+                "00B0950000" -> purseInfo?.takeIf { file == "purse" }?.hexToBytes()?.plus(success) ?: missing
+                "805C000204" -> if (file == "purse") "000004D29000".hexToBytes() else missing
+                "00B201C417" -> if (file == "purse") fixture.getValue("histories").jsonArray[0].jsonObject["hex"]!!.jsonPrimitive.content.hexToBytes() + success else missing
+                else -> if (command[1] == 0xA4.toByte() && command[2] == 4.toByte() && command.copyOfRange(5, command.size - 1).hexString() in names) {
+                    file = "named"; success
+                } else missing
+            }
+        }
+    }
+
+    @Test fun pursesWithoutANameAreReadByFileIDAndNeverGuessedToBeShenzhen() {
+        val cards = fixture.getValue("cards").jsonArray.map { it.jsonObject }
+        fun info(index: Int) = cards[index]["info"]!!.jsonPrimitive.content
+        val shenzhen = info(0); val beijing = info(2)
+        val time = Instant.fromEpochSeconds(0)
+        fun read(exchange: (ByteArray) -> ByteArray) = ChineseLocalDecoder.read("01020304", time, exchange)
+        val generic = "00000000000000000000" + "01234567890123456789" + "20240101" + "20301231" + "0000"
+
+        val old = read(fileIDCard(beijing, null))!!
+        assertEquals("Beijing Yikatong", old.cardFamily)
+        assertEquals(cards[2]["serial"]!!.jsonPrimitive.content, old.realSerialNumber)
+        assertEquals("1001", old.selectedAID); assertEquals(1, old.rawTransactions.size); assertNotNull(old.balanceText)
+
+        val named = read(fileIDCard(null, shenzhen, fci = "6F0984075041592E535A54"))!!
+        assertEquals("Shenzhen Tong", named.cardFamily)
+        assertEquals(cards[0]["serial"]!!.jsonPrimitive.content, named.realSerialNumber)
+        // The name answers but the purse is reached only through DF 1001.
+        assertEquals("Shenzhen Tong", read(fileIDCard(null, shenzhen, names = setOf("5041592E535A54")))!!.cardFamily)
+
+        val unnamed = read(fileIDCard(null, generic))!!
+        assertEquals("Mainland Transit Card", unnamed.cardFamily)
+        assertEquals("01234567890123456789", unnamed.realSerialNumber)
+        assertNull(unnamed.region); assertFalse(unnamed.resultFields.any { it.title == "Issuing City" })
+        assertEquals("Mainland Transit Card", SavedCardRecord.from(unnamed).displayTitle)
+
+        // No details, or details without dates, leave the card unsupported.
+        assertNull(read(fileIDCard(null, null)))
+        assertNull(read(fileIDCard(null, "00".repeat(30))))
+        // Cards of the other readers, and other named purses, are left alone.
+        for (name in listOf("A000000632010105", "A00000000386980701", "B0C4C3C5CDA8C7AEB0FC", "D156000015B9ABB9B2D3A6D3C3", "4150312E5748435443")) {
+            val commands = mutableListOf<String>()
+            assertNull(name, read(fileIDCard(null, generic, names = setOf(name), commands = commands)))
+        }
+        val commands = mutableListOf<String>()
+        read(fileIDCard(null, generic, commands = commands))
+        assertTrue(commands.all { it.substring(2, 4) in setOf("A4", "B0", "B2", "5C") })
     }
 
     @Test fun allThreeReadersPersistTheOriginalApplicationAndHistory() {
@@ -290,7 +349,8 @@ class ChineseLocalDecoderTest {
         assertNull(ChineseLocalProtocol.read { "000004D29001".hexToBytes() })
         var requests = 0
         assertNull(ChineseLocalProtocol.read { requests++; "6100".hexToBytes() })
-        assertTrue(requests <= ChineseLocalProtocol.Kind.entries.sumOf { it.aids.size } * 16)
+        // Reading by file ID selects the four other purses, the master file and its directory.
+        assertTrue(requests <= (ChineseLocalProtocol.Kind.entries.sumOf { it.aids.size } + 6) * 16)
         assertNull(ChineseLocalProtocol.read { command ->
             when (command[1].toInt() and 255) {
                 0xA4 -> if (command[2] == 4.toByte() && command[4] <= 4.toByte()) success else missing

@@ -17,6 +17,9 @@ class StationDatabase private constructor(private val context: Context) {
     private val unifiedDb by lazy { openAssetDatabase("cardbal_transit.sqlite") }
     private val tUnionDb by lazy { openAssetDatabase("tunion_stations.sqlite") }
 
+    /** The shared catalog, which also holds the city and province boundaries for [CityAtlas]. */
+    internal val catalog: SQLiteDatabase get() = unifiedDb
+
     fun findJapaneseStation(code: String?): StationPoint? {
         val normalized = normalizeCode(code) ?: return null
         jpDb.rawQuery(

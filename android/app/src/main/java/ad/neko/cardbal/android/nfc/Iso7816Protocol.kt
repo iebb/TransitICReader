@@ -18,6 +18,8 @@ internal object Iso7816Protocol {
         Application("D4100000030001", "T-money", "KRW"),
         Application("D4100000140001", "EZL / Cashbee", "KRW"),
         Application("D410000029000001", "NAMANE", "KRW"),
+        Application("D4100000300001", "MOIBA", "KRW"),
+        Application("D4106509900020", "K-Cash", "KRW"),
         Application("A000000632010105", "China T-Union", "CNY"),
         Application("A00000000386980701", "City Union", "CNY"),
     )

@@ -674,8 +674,8 @@
 "IDm" = "IDm";
 "Import" = "読み込む";
 "Import failed: %@" = "読み込みに失敗しました：%@";
-"Imported %lld cards (%lld replaced)" = "%lld 枚のカードを読み込みました（%lld 枚を置換）";
-"Imported %lld cards (%lld replaced)." = "%lld 枚のカードを読み込みました（%lld 枚を置換）。";
+"Imported %lld cards (%lld merged)" = "%lld 枚のカードを読み込みました（%lld 枚を統合）";
+"Imported %lld cards (%lld merged)." = "%lld 枚のカードを読み込みました（%lld 枚を統合）。";
 "Imported faces" = "読み込んだデザイン";
 "Importing..." = "読み込み中…";
 "Initial Selected AID" = "初期選択 AID";
@@ -990,6 +990,7 @@
 "Octopus + %@" = "オクトパス + %@";
 "Lingnan Pass" = "嶺南通";
 "Suzhou Citizen Card" = "蘇州市民カード";
+"Mainland Transit Card" = "中国本土の交通カード";
 "Read with wallet PIN" = "電子マネーの暗証番号で読み取る";
 "Wallet PIN" = "電子マネーの暗証番号";
 "Wallet PIN required" = "電子マネーの暗証番号が必要です";
@@ -1216,3 +1217,10 @@
 "Subway" = "地下鉄";
 "Ticket Machine" = "券売機";
 "Second Card Number" = "2枚目のカード番号";
+"Move Up" = "上へ移動";
+"Move Down" = "下へ移動";
+"Delete Record" = "記録を削除";
+"Delete Record?" = "この記録を削除しますか？";
+"This removes the record from the app only. If it is still on the card, scanning the card again adds it back." = "アプリからのみ削除されます。カードに記録が残っている場合は、もう一度読み取ると再び追加されます。";
+"Device Backup" = "端末のバックアップ";
+"When device backup is on in Android Settings, it includes your cards, imported card faces and settings." = "Androidの設定で端末のバックアップをオンにすると、カード、読み込んだ券面、設定も含まれます。";

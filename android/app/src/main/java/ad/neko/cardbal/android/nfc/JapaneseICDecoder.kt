@@ -8,6 +8,7 @@ import ad.neko.cardbal.android.data.RawDataSection
 import ad.neko.cardbal.android.data.ResultField
 import ad.neko.cardbal.android.data.TransitApplication
 import ad.neko.cardbal.android.data.TransitCardSnapshot
+import ad.neko.cardbal.android.data.formatCardMoney
 import ad.neko.cardbal.android.util.hexString
 import ad.neko.cardbal.android.util.formatFeliCaId
 import kotlinx.datetime.Instant
@@ -23,113 +24,114 @@ class JapaneseICDecoder internal constructor(private val octopusStore: OctopusMe
         val nfc = NfcF.get(tag) ?: return null
         FeliCaTransceiver(nfc).use { felica ->
             felica.connect()
-            KmtProtocol.read(felica::polling, felica::readWithoutEncryption)?.let { kmt ->
-                return kmtSnapshot(felica, kmt, scannedAt)
+            // Asking for a system the card lacks waits for a timeout, so try the ones it lists first.
+            val listed = felica.listedSystemCodes()
+            if (listed.isNotEmpty()) read(felica, scannedAt) { mayHaveFeliCaSystem(it, listed) }?.let { return it }
+            return read(felica, scannedAt) { true }
+        }
+    }
+
+    private fun read(felica: FeliCaTransceiver, scannedAt: Instant, mayHave: (String) -> Boolean): TransitCardSnapshot? {
+        if (mayHave(KmtProtocol.SYSTEM_CODE)) KmtProtocol.read(felica::polling, felica::readWithoutEncryption)?.let { kmt ->
+            return kmtSnapshot(felica, kmt, scannedAt)
+        }
+        val shenzhen = if (mayHave("8005")) shenzhenSnapshot(felica.protocol, scannedAt) else null
+        for (profile in FeliCaProfile.entries) {
+            if (!mayHave(profile.systemCode)) continue
+            if (shenzhen != null && profile != FeliCaProfile.Octopus) continue
+            if (!felica.polling(profile.systemCode)) continue
+            // Hanica's balance can only be placed from its whole log, so it is
+            // recognised even when that balance stays unconfirmed.
+            if (profile == FeliCaProfile.Hanica) return hanicaSnapshot(felica, scannedAt)
+            val block = felica.readWithoutEncryption(profile.balanceService, 0) ?: continue
+            DebugLog.log("FeliCa", "System ${profile.systemCode} (${profile.name}) answered polling; balance read")
+            if (profile == FeliCaProfile.Octopus) {
+                val octopus = OctopusOnlineDecoder.decode(felica, block, scannedAt, octopusStore)
+                if (shenzhen == null) return octopus
+                return TransitApplication.combine(listOf(octopus, shenzhen))
             }
-            val shenzhen = felica.protocol.readShenzhenCardNumber()?.let { number ->
-                TransitCardSnapshot(
-                    technology = "FeliCa", cardFamily = "Shenzhen Tong", systemCode = "8005",
-                    identifierLabel = "IDm", identifierValue = formatFeliCaId(felica.idmHex), rawIdentifierValue = felica.idmHex,
-                    realSerialNumber = number, region = "Shenzhen", resultFields = listOf(ResultField("Card Number", number)),
-                    scannedAt = scannedAt,
-                )
+            val parsed = profile.parseBalance(block, scannedAt) ?: continue
+            val systemCodes = felica.requestSystemCodes().ifEmpty { listOf(profile.systemCode) }
+            val issuer = if (profile == FeliCaProfile.JapanTransit) readTransitIssuer(felica) else null
+            val detected = issuer ?: profile.detectedBrand(systemCodes)
+            val transactions = when (profile) {
+                FeliCaProfile.JapanTransit, FeliCaProfile.IruCa, FeliCaProfile.Paspy, FeliCaProfile.Sapica -> readService(felica, "0F09", 20)
+                FeliCaProfile.Octopus, FeliCaProfile.Hanica -> emptyList()
+                FeliCaProfile.Waon -> readPairedServiceRecords(felica, "0B68", 6)
+                FeliCaProfile.Edy -> readService(felica, "0F17", 6)
+                FeliCaProfile.Nanaco -> readService(felica, "4F56", 5)
+                FeliCaProfile.Okica -> readService(felica, "8F02", 20)
+                FeliCaProfile.Ryuto -> readService(felica, "8F89", 20)
             }
-            for (profile in FeliCaProfile.entries) {
-                if (shenzhen != null && profile != FeliCaProfile.Octopus) continue
-                if (!felica.polling(profile.systemCode)) continue
-                // Hanica's balance can only be placed from its whole log, so it is
-                // recognised even when that balance stays unconfirmed.
-                if (profile == FeliCaProfile.Hanica) return hanicaSnapshot(felica, scannedAt)
-                val block = felica.readWithoutEncryption(profile.balanceService, 0) ?: continue
-                DebugLog.log("FeliCa", "System ${profile.systemCode} (${profile.name}) answered polling; balance read")
-                if (profile == FeliCaProfile.Octopus) {
-                    val octopus = OctopusOnlineDecoder.decode(felica, block, scannedAt, octopusStore)
-                    if (shenzhen == null) return octopus
-                    return TransitApplication.combine(listOf(octopus, shenzhen))
-                }
-                val parsed = profile.parseBalance(block, scannedAt) ?: continue
-                val systemCodes = felica.requestSystemCodes().ifEmpty { listOf(profile.systemCode) }
-                val issuer = if (profile == FeliCaProfile.JapanTransit) readTransitIssuer(felica) else null
-                val detected = issuer ?: profile.detectedBrand(systemCodes)
-                val transactions = when (profile) {
-                    FeliCaProfile.JapanTransit, FeliCaProfile.IruCa, FeliCaProfile.Paspy, FeliCaProfile.Sapica -> readService(felica, "0F09", 20)
-                    FeliCaProfile.Octopus, FeliCaProfile.Hanica -> emptyList()
-                    FeliCaProfile.Waon -> readPairedServiceRecords(felica, "0B68", 6)
-                    FeliCaProfile.Edy -> readService(felica, "0F17", 6)
-                    FeliCaProfile.Nanaco -> readService(felica, "4F56", 5)
-                    FeliCaProfile.Okica -> readService(felica, "8F02", 20)
-                    FeliCaProfile.Ryuto -> readService(felica, "8F89", 20)
-                }
-                val transitHistory = if (profile in setOf(FeliCaProfile.JapanTransit, FeliCaProfile.IruCa, FeliCaProfile.Paspy, FeliCaProfile.Sapica)) {
-                    readService(felica, "8F10", 20) + readService(felica, "CB10", 20)
-                } else if (profile == FeliCaProfile.Okica) {
-                    readService(felica, "0F05", 3) + readService(felica, "0B06", 2)
-                } else {
-                    emptyList()
-                }
-                val extraFields = when (profile) {
-                    FeliCaProfile.Waon -> waonExtraFields(felica)
-                    FeliCaProfile.Edy -> buildList {
-                        felica.readWithoutEncryption("0B11", 0)?.let { data ->
-                            JapaneseCardFormats.number(data, 2)?.let { add(ResultField("Edy ID", it)) }
-                            val clock=JapaneseCardFormats.uint(data,10,4)
-                            val seconds=(clock and 0x1ffff).toInt()
-                            if(clock!=0L && seconds<86400) {
-                                val day=java.time.LocalDate.of(2000,1,1).plusDays(clock shr 17)
-                                JapaneseCardFormats.date(day.year,day.monthValue,day.dayOfMonth,seconds/3600,seconds/60%60,seconds%60)?.let { date ->
-                                    val formatted=java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(java.time.ZoneId.of("Asia/Tokyo")).format(java.time.Instant.ofEpochMilli(date.toEpochMilliseconds()))
-                                    add(ResultField("Issue Date","$formatted JST"))
-                                }
+            val transitHistory = if (profile in setOf(FeliCaProfile.JapanTransit, FeliCaProfile.IruCa, FeliCaProfile.Paspy, FeliCaProfile.Sapica)) {
+                readService(felica, "8F10", 20) + readService(felica, "CB10", 20)
+            } else if (profile == FeliCaProfile.Okica) {
+                readService(felica, "0F05", 3) + readService(felica, "0B06", 2)
+            } else {
+                emptyList()
+            }
+            val extraFields = when (profile) {
+                FeliCaProfile.Waon -> waonExtraFields(felica)
+                FeliCaProfile.Edy -> buildList {
+                    felica.readWithoutEncryption("0B11", 0)?.let { data ->
+                        JapaneseCardFormats.number(data, 2)?.let { add(ResultField("Edy ID", it)) }
+                        val clock=JapaneseCardFormats.uint(data,10,4)
+                        val seconds=(clock and 0x1ffff).toInt()
+                        if(clock!=0L && seconds<86400) {
+                            val day=java.time.LocalDate.of(2000,1,1).plusDays(clock shr 17)
+                            JapaneseCardFormats.date(day.year,day.monthValue,day.dayOfMonth,seconds/3600,seconds/60%60,seconds%60)?.let { date ->
+                                val formatted=java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(java.time.ZoneId.of("Asia/Tokyo")).format(java.time.Instant.ofEpochMilli(date.toEpochMilliseconds()))
+                                add(ResultField("Issue Date","$formatted JST"))
                             }
                         }
                     }
-                    FeliCaProfile.Nanaco -> buildList {
-                        JapaneseCardFormats.number(felica.readWithoutEncryption("8B55", 0))?.let { add(ResultField("nanaco Number", it)) }
-                        JapaneseCardFormats.nanacoPoints(felica.readWithoutEncryption("0B56", 1))?.let { add(ResultField("Points", "$it pts")) }
-                        felica.readWithoutEncryption("CB55", 0)?.takeIf { it.size == 16 }?.let {
-                            JapaneseCardFormats.packedDate(JapaneseCardFormats.uint(it, 0, 2).toInt())?.let { day -> add(ResultField("Last Use Date", day)) }
-                            JapaneseCardFormats.packedDate(JapaneseCardFormats.uint(it, 4, 2).toInt())?.let { day -> add(ResultField("Issue Date", day)) }
-                        }
-                    }
-                    else -> emptyList()
                 }
+                FeliCaProfile.Nanaco -> buildList {
+                    JapaneseCardFormats.number(felica.readWithoutEncryption("8B55", 0))?.let { add(ResultField("nanaco Number", it)) }
+                    JapaneseCardFormats.nanacoPoints(felica.readWithoutEncryption("0B56", 1))?.let { add(ResultField("Points", "$it pts")) }
+                    felica.readWithoutEncryption("CB55", 0)?.takeIf { it.size == 16 }?.let {
+                        JapaneseCardFormats.packedDate(JapaneseCardFormats.uint(it, 0, 2).toInt())?.let { day -> add(ResultField("Last Use Date", day)) }
+                        JapaneseCardFormats.packedDate(JapaneseCardFormats.uint(it, 4, 2).toInt())?.let { day -> add(ResultField("Issue Date", day)) }
+                    }
+                }
+                else -> emptyList()
+            }
 
-                return TransitCardSnapshot(
-                    technology = "FeliCa",
-                    cardFamily = detected,
-                    identifierLabel = when (profile) { FeliCaProfile.Waon -> "WAON No."; FeliCaProfile.Nanaco -> "nanaco No."; FeliCaProfile.Edy -> "Edy ID"; else -> "IDm" },
-                    identifierValue = extraFields.firstOrNull { it.title in setOf("WAON Number", "nanaco Number", "Edy ID") }?.value ?: formatFeliCaId(felica.idmHex),
-                    rawIdentifierValue = felica.idmHex,
-                    pmm = null,
-                    realSerialNumber = extraFields.firstOrNull { it.title in setOf("WAON Number", "nanaco Number", "Edy ID") }?.value,
-                    systemCode = profile.systemCode,
-                    balanceText = parsed.balanceText,
-                    balanceDetail = parsed.detail,
-                    resultFields = listOf(
-                        ResultField("Detected Type", detected),
-                        ResultField("Card Number (IDm)", formatFeliCaId(felica.idmHex)),
-                    ) + extraFields,
-                    rawSections = listOf(
-                        RawDataSection(
-                            "Tag",
-                            listOf(
-                                RawDataField("Technology", "FeliCa"),
-                                RawDataField("IDm", formatFeliCaId(felica.idmHex)),
-                                RawDataField("System Codes", systemCodes.joinToString(", ")),
-                            ),
-                        ),
-                        RawDataSection(
-                            "Decoded Balance",
-                            parsed.rawFields + RawDataField("Raw Block", block.hexString()),
+            return TransitCardSnapshot(
+                technology = "FeliCa",
+                cardFamily = detected,
+                identifierLabel = when (profile) { FeliCaProfile.Waon -> "WAON No."; FeliCaProfile.Nanaco -> "nanaco No."; FeliCaProfile.Edy -> "Edy ID"; else -> "IDm" },
+                identifierValue = extraFields.firstOrNull { it.title in setOf("WAON Number", "nanaco Number", "Edy ID") }?.value ?: formatFeliCaId(felica.idmHex),
+                rawIdentifierValue = felica.idmHex,
+                pmm = null,
+                realSerialNumber = extraFields.firstOrNull { it.title in setOf("WAON Number", "nanaco Number", "Edy ID") }?.value,
+                systemCode = profile.systemCode,
+                balanceText = parsed.balanceText,
+                balanceDetail = parsed.detail,
+                resultFields = listOf(
+                    ResultField("Detected Type", detected),
+                    ResultField("Card Number (IDm)", formatFeliCaId(felica.idmHex)),
+                ) + extraFields,
+                rawSections = listOf(
+                    RawDataSection(
+                        "Tag",
+                        listOf(
+                            RawDataField("Technology", "FeliCa"),
+                            RawDataField("IDm", formatFeliCaId(felica.idmHex)),
+                            RawDataField("System Codes", systemCodes.joinToString(", ")),
                         ),
                     ),
-                    rawTransactions = transactions,
-                    rawTransitHistory = transitHistory,
-                    scannedAt = scannedAt,
-                )
-            }
-            return shenzhen
+                    RawDataSection(
+                        "Decoded Balance",
+                        parsed.rawFields + RawDataField("Raw Block", block.hexString()),
+                    ),
+                ),
+                rawTransactions = transactions,
+                rawTransitHistory = transitHistory,
+                scannedAt = scannedAt,
+            )
         }
+        return shenzhen
     }
 
     private fun kmtSnapshot(felica: FeliCaTransceiver, card: KmtProtocol.Snapshot, scannedAt: Instant): TransitCardSnapshot {
@@ -270,6 +272,34 @@ private data class ParsedBalance(
     val detail: String,
     val rawFields: List<RawDataField>,
 )
+
+internal fun shenzhenSnapshot(felica: FeliCaProtocol, scannedAt: Instant): TransitCardSnapshot? {
+    val number = felica.readShenzhenCardNumber()
+    val block = felica.readShenzhenBalance()
+    val balance = block?.let(::shenzhenBalanceMinor)
+    if (number == null && balance == null) return null
+    val idm = felica.idm.hexString()
+    return TransitCardSnapshot(
+        technology = "FeliCa", cardFamily = "Shenzhen Tong", systemCode = "8005",
+        identifierLabel = "IDm", identifierValue = formatFeliCaId(idm), rawIdentifierValue = idm,
+        balanceText = balance?.let { formatCardMoney(it, "CNY", 2) },
+        realSerialNumber = number, region = "Shenzhen", resultFields = listOfNotNull(number?.let { ResultField("Card Number", it) }),
+        rawSections = listOfNotNull(block?.let { RawDataSection("Decoded Balance", listOf(RawDataField("Raw Block", it.hexString()))) }),
+        scannedAt = scannedAt,
+    )
+}
+
+/** Whether a card that lists [listed] can have [systemCode]. An Octopus is always asked for its Shenzhen Tong side. */
+internal fun mayHaveFeliCaSystem(systemCode: String, listed: List<String>): Boolean =
+    systemCode in listed || systemCode == "8005" && "8008" in listed
+
+/** Fen from an older Shenzhen Tong purse block: tenths of a yuan, stored 350 above the balance as Octopus once did. */
+internal fun shenzhenBalanceMinor(block: ByteArray): Long? {
+    if (block.size != 16) return null
+    val stored = JapaneseCardFormats.uint(block, 0, 4)
+    // Outside any purse limit, the block holds something else.
+    return if (stored in 1..100_000) (stored - 350) * 10 else null
+}
 
 private enum class FeliCaProfile(
     val displayName: String,

@@ -150,6 +150,7 @@ android {
     sourceSets.getByName("test").resources.srcDir("../../data/development")
     sourceSets.getByName("test").resources.srcDir("../../data/stations")
     sourceSets.getByName("androidTest").resources.srcDir("../../tests/runtime/fixtures")
+    sourceSets.getByName("androidTest").resources.srcDir("../../data/development")
 
     lint {
         disable += "NullSafeMutableLiveData"

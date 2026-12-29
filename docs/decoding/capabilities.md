@@ -17,12 +17,15 @@ balance, ticket or travel-record support.
 | WAON | JPY purse, optional number/points | Paired-block payments/top-ups |
 | nanaco | JPY purse, optional number/points/dates | Payments, top-ups, point redemption and transfers |
 | Octopus | Online enquiry plus IDm-specific offline HKD purse calibration on both platforms | Card number and offset saved locally; no unverified public-block history |
+| MOIBA, K-Cash | KRW purse and metadata; not checked on physical cards | Single transactions |
 | T-money, EZL/Cashbee | KRW purse and metadata | Single transactions and Korean transit timestamps/fares; reviewed station aliases |
 | U-Money | Issuer + serial-prefix identification, MNT purse | Compatible records in Ulaanbaatar time; no Korean station inference |
 | NAMANE | KRW purse | SFI 14 compact transaction amounts/counters; no guessed dates |
 | Snapper+ | Positively identified NZD purse | Paired SFI 3/4 records, signed fares/reversals and New Zealand dates |
 | KMT FeliCa generation | IDR purse and optional card number | Raw history retained; historical epoch remains unresolved |
 | T-Union / City Union | CNY purse; T-Union purse minus debt | PBOC and travel records; application/file identity retained in backups |
+| Older Shenzhen Tong (FeliCa) | CNY balance and printed number, when readable | Not read |
+| Mainland China purses read by file ID | CNY balance, number and validity; Android and external readers | PBOC purchases/top-ups without places |
 | Newer Shenzhen Tong / Wuhan Tong | Local CNY purse, serial and readable validity | PBOC purchases/top-ups; Shenzhen purchases use City Union station lookup, Wuhan terminals remain numeric |
 | Lingnan Pass / Yang Cheng Tong | Local CNY purse, card number, expiry and member-card issuer | PBOC purchases/top-ups with city identification |
 | Legacy Beijing Yikatong | Local CNY purse on Android and iOS/macOS external readers | PBOC purchases/top-ups; built-in iPhone discovery unavailable for the short application names |
@@ -33,6 +36,7 @@ balance, ticket or travel-record support.
 | Opal DESFire | Signed AUD-cent purse | Last-event summary only; no fare inferred from that summary |
 | HSL V1/V2 / Waltti DESFire | EUR purse and ticket-product validity | Journey logs, last reload and embedded ticket validations |
 | Clipper public DESFire layout | Signed USD-cent purse, serial and optional expiry | Trips and reloads; pending/completed halves reconciled, agency/route/station lookup |
+| ORCA DESFire | USD-cent purse and number | Trips, tap-off refunds and reloads; no agency or station names |
 | Clipper Ultralight tickets | Product, passenger type, validity and remaining rides | Recent validations with station lookup; no cash purse |
 | Macau Pass / 澳门通 ISO-DEP application | MOP purse, serial and validity | Recent PBOC-style purchases/top-ups; optional T-Union companion kept separately |
 | Navigo / OPUS / MOBIB / Rav-Kav | Network-specific contracts, passes and applicable trip/value counters | Public travel events; numeric operator/route/location fields |

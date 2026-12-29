@@ -101,7 +101,7 @@ class Iso7816Decoder(private val developerMode: Boolean = false) : TransitCardDe
         } else if(snapper!=null) {
             snapper.history.forEachIndexed { i,r -> records.add(TransitApplicationRecord("transaction",4,i+1,r.hexString())) }
         } else {
-            val sfis=if(family=="NAMANE") listOf(14) else listOf(3,4)
+            val sfis=when(family) { "NAMANE" -> listOf(14); "MOIBA","K-Cash" -> listOf(4); else -> listOf(3,4) }
             for(sfi in sfis) records+=IsoRecordReader.koreanRecords(sfi,exchange)
         }
         val developerBlocks=if(developerMode && currency=="KRW" && snapper==null) IsoRecordReader.developerBlocks(exchange) else null

@@ -272,6 +272,8 @@
     <string name="text_e2d0a54968ead24e" formatted="false">"Delete"</string>
     <string name="text_48f85536038b050d" formatted="false">"Delete Card"</string>
     <string name="text_9f14587451c13abc" formatted="false">"Delete Card?"</string>
+    <string name="text_642c3a02dbd84b6f" formatted="false">"Delete Record"</string>
+    <string name="text_acb7c3f6df8cc3d5" formatted="false">"Delete Record?"</string>
     <string name="text_7fbc8646450aba3a" formatted="false">"Demo — no card was scanned"</string>
     <string name="text_2fbb5864e74f8775" formatted="false">"Deposit Machine"</string>
     <string name="text_9a6c688942fe0d79" formatted="false">"Design Type"</string>
@@ -281,6 +283,7 @@
     <string name="text_6f7c506d045e506d" formatted="false">"Developer Mode"</string>
     <string name="text_a872b532132f2225" formatted="false">"Developer Readable Blocks"</string>
     <string name="text_6ba0bdeccb426d7b" formatted="false">"Device"</string>
+    <string name="text_ab3728cb1a79b856" formatted="false">"Device Backup"</string>
     <string name="text_10a991731606be91" formatted="false">"Device Number"</string>
     <string name="text_cb72ec985b5f3d75" formatted="false">"Discount"</string>
     <string name="text_1eb0024aa4d4c21e" formatted="false">"Discount Entry"</string>
@@ -399,8 +402,8 @@
     <string name="text_c7ab9b05afa9c446" formatted="false">"Import Backup"</string>
     <string name="text_488e323f0c7979c8" formatted="false">"Import Trip Reader Backup"</string>
     <string name="text_02ae3fa8e3baeb17" formatted="false">"Import failed: %@"</string>
-    <string name="text_4b28b7aa1c1f09bd" formatted="false">"Imported %lld cards (%lld replaced)"</string>
-    <string name="text_5fca26fb1c3cded8" formatted="false">"Imported %lld cards (%lld replaced)."</string>
+    <string name="text_a062e9b19284361f" formatted="false">"Imported %lld cards (%lld merged)"</string>
+    <string name="text_6c1f24436d229666" formatted="false">"Imported %lld cards (%lld merged)."</string>
     <string name="text_a3140f62fb2b27eb" formatted="false">"Imported %lld cards and %lld records from Trip Reader."</string>
     <string name="text_a5920e6affcc1e60" formatted="false">"Imported faces"</string>
     <string name="text_e3f47e37659ec981" formatted="false">"Importing photo..."</string>
@@ -490,6 +493,7 @@
     <string name="text_e2ab0d74b23c5a80" formatted="false">"Macau Pass decoding is adapted from TU-Reader (MIT), copyright 2026 HaoTian22."</string>
     <string name="text_4da173f153f4f59b" formatted="false">"Madrid Online"</string>
     <string name="text_6ead8d1d6f1c6445" formatted="false">"Magnetic Ticket Purchase"</string>
+    <string name="text_770ff63800eeec2b" formatted="false">"Mainland Transit Card"</string>
     <string name="text_b31d6d779f9863c2" formatted="false">"Manage Card Faces"</string>
     <string name="text_b0b9fe24ffa96291" formatted="false">"Manual"</string>
     <string name="text_be176b0015c424b7" formatted="false">"Map"</string>
@@ -511,6 +515,8 @@
     <string name="text_f42007b6c2eefbbc" formatted="false">"Monthly Rides (%@)"</string>
     <string name="text_91de94d82c99d8a7" formatted="false">"More Details (Optional)"</string>
     <string name="text_3e79aa76da420fcc" formatted="false">"More resolved station records are needed to draw a route."</string>
+    <string name="text_b58330ac25057a44" formatted="false">"Move Down"</string>
+    <string name="text_1359626e7b696434" formatted="false">"Move Up"</string>
     <string name="text_06eab011be32929d" formatted="false">"Move to New Card"</string>
     <string name="text_ff0f72fc068a14e9" formatted="false">"NFC active"</string>
     <string name="text_eb3dae4cfb113b21" formatted="false">"NFC idle"</string>
@@ -896,6 +902,7 @@
     <string name="text_6e4fca06cde37767" formatted="false">"This file is not a Trip Reader backup."</string>
     <string name="text_fba91e7f0a3d5305" formatted="false">"This payload is the APDU record body returned by READ RECORD after status word 9000 was removed."</string>
     <string name="text_3d29af7acd545723" formatted="false">"This reader does not support the required card commands. FeliCa reading requires an ACR122U-compatible reader."</string>
+    <string name="text_208ec2b39b13f13d" formatted="false">"This removes the record from the app only. If it is still on the card, scanning the card again adds it back."</string>
     <string name="text_c5ecdc4884ed95fe" formatted="false">"This removes the saved card from your wallet."</string>
     <string name="text_567a8b5f8f5ce3c5" formatted="false">"Ticket"</string>
     <string name="text_ae63e705a5a8c2d8" formatted="false">"Ticket Family"</string>
@@ -1008,6 +1015,7 @@
     <string name="text_f14334788e02b975" formatted="false">"Wallet stack"</string>
     <string name="text_37d8db490c1ebf33" formatted="false">"What happened, or what would you like to see?"</string>
     <string name="text_eaf88324289db8ab" formatted="false">"What is shared?"</string>
+    <string name="text_00658f9010f3ed9b" formatted="false">"When device backup is on in Android Settings, it includes your cards, imported card faces and settings."</string>
     <string name="text_582785219fc2383e" formatted="false">"When enabled, KS X 6924 scans probe all SFIs with read-only APDUs and preserve every readable record and short-EF binary block in Raw Data. Scans take longer."</string>
     <string name="text_41c3b1fb208c5473" formatted="false">"When enabled, eligible T-money and EZL/Cashbee scans upload technical trip records for format analysis. Uploaded fields are a dedup hash of card ID plus raw bytes, a hashed card ID, the last 4 characters of the card ID, bytes 0x05-0x08, bytes 0x09-0x0A, and the full raw bytes. Uploads use HTTPS and you can disable this at any time."</string>
     <string name="text_9de81a1cc729b72a" formatted="false">"Window Deduction"</string>

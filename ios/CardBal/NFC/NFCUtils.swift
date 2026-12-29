@@ -29,7 +29,7 @@ public enum ICCardBrand: String, Codable, CaseIterable, Identifiable {
     case octopus
     case ezlink, netsFlashPay, cepas
     case clipper, macauPass
-    case tUnion, tianfuTong, shenzhenTong, wuhanTong, beijingYikatong, lingnanPass, suzhouCitizenCard
+    case tUnion, tianfuTong, shenzhenTong, wuhanTong, beijingYikatong, lingnanPass, suzhouCitizenCard, mainlandTransitCard
     case snapperPlus, kmt
     case other
     public var region: ICCardRegion {
@@ -41,7 +41,7 @@ public enum ICCardBrand: String, Codable, CaseIterable, Identifiable {
         case .ezlink, .netsFlashPay, .cepas: return .singapore
         case .clipper: return .usa
         case .macauPass: return .macau
-        case .tUnion, .tianfuTong, .shenzhenTong, .wuhanTong, .beijingYikatong, .lingnanPass, .suzhouCitizenCard: return .china
+        case .tUnion, .tianfuTong, .shenzhenTong, .wuhanTong, .beijingYikatong, .lingnanPass, .suzhouCitizenCard, .mainlandTransitCard: return .china
         case .snapperPlus: return .newZealand
         case .kmt: return .indonesia
         case .other: return .other
@@ -98,7 +98,7 @@ public enum ICCardBrand: String, Codable, CaseIterable, Identifiable {
             "t-union": .tUnion, "china t-union": .tUnion, "city union": .tUnion,
             "shenzhen tong": .shenzhenTong, "wuhan tong": .wuhanTong, "beijing yikatong": .beijingYikatong,
             "lingnan pass": .lingnanPass,
-            "suzhou citizen card": .suzhouCitizenCard,
+            "suzhou citizen card": .suzhouCitizenCard, "mainland transit card": .mainlandTransitCard,
             "天府通": .tianfuTong, "tianfu tong": .tianfuTong, "tianfutong": .tianfuTong
         ]
         
@@ -293,7 +293,7 @@ struct TransactionDecoderRegistry {
             return technology == "ISO7816" && kind == .transactions
                 ? MacauPassDecoder.decodeTransaction(data) : nil
         }
-        if [.shenzhenTong, .wuhanTong, .beijingYikatong, .lingnanPass, .suzhouCitizenCard].contains(brand) {
+        if [.shenzhenTong, .wuhanTong, .beijingYikatong, .lingnanPass, .suzhouCitizenCard, .mainlandTransitCard].contains(brand) {
             return technology == "ISO7816" && kind == .transactions
                 ? ChineseLocalDecoder.decodeRecord(data: data, family: family) : nil
         }

@@ -22,7 +22,8 @@ data class CardBackupData(
 
 data class CardImportResult(
     val imported: Int,
-    val replaced: Int,
+    /** Cards already in the wallet, which took in the imported history. */
+    val merged: Int,
 )
 
 class CardWalletRepository(context: Context, private val sampleWallet: Boolean = false) {
@@ -65,6 +66,20 @@ class CardWalletRepository(context: Context, private val sampleWallet: Boolean =
         _cards.value = _cards.value.filterNot { it.id == id }
     }
 
+    /** Puts a card first, as when it is opened from the stack. */
+    fun bringToFront(id: String) = move(id, 0)
+
+    /** Moves a card to [toIndex] and saves the wallet's order. */
+    fun move(id: String, toIndex: Int) {
+        val before = _cards.value
+        val after = movingCard(before, id, toIndex)
+        if (after != before) _cards.value = store(before, after)
+    }
+
+    /** Removes one history record from the saved card; a rescan can add it back. */
+    fun deleteRecord(id: String, transaction: TransitTransaction, decoder: TransactionDecoder) =
+        update(id) { decoder.removingRecord(it, transaction) }
+
     fun rename(id: String, title: String) = update(id) { it.copy(customTitle = title.trim().ifEmpty { null }) }
 
     fun setFace(id: String, fileName: String?) = update(id) { it.withFaceChoice(fileName) }
@@ -91,6 +106,7 @@ class CardWalletRepository(context: Context, private val sampleWallet: Boolean =
             .toByteArray(StandardCharsets.UTF_8)
     }
 
+    /** Add a CardBal backup to the wallet. A card already saved is merged, never replaced. */
     fun importBackup(bytes: ByteArray): CardImportResult {
         val text = bytes.toString(StandardCharsets.UTF_8)
         val backup = json.decodeFromString<CardBackupData>(text)
@@ -99,18 +115,15 @@ class CardWalletRepository(context: Context, private val sampleWallet: Boolean =
             backup.faceAssets.forEach { (fileName, encoded) ->
                 val cleanName = fileName.substringAfterLast('/').substringAfterLast('\\')
                 if (cleanName.isBlank()) return@forEach
-                File(faceDirectory, cleanName).writeBytes(Base64.decode(encoded, Base64.DEFAULT))
+                val file = File(faceDirectory, cleanName)
+                // A saved card may be using the photo of this name.
+                if (file.length() == 0L) file.writeBytes(Base64.decode(encoded, Base64.DEFAULT))
             }
         }
         val before = _cards.value
-        val current = before.associateBy { it.id }.toMutableMap()
-        var replaced = 0
-        for (card in backup.cards) {
-            if (current.containsKey(card.id)) replaced += 1
-            current[card.id] = card
-        }
-        _cards.value = store(before, consolidateMatchingCards(current.values.sortedWith(walletOrder)))
-        return CardImportResult(imported = backup.cards.size, replaced = replaced)
+        val (after, merged) = mergingBackupCards(before, backup.cards)
+        _cards.value = store(before, consolidateMatchingCards(after.sortedWith(walletOrder)))
+        return CardImportResult(imported = backup.cards.size, merged = merged)
     }
 
     /**
@@ -121,7 +134,7 @@ class CardWalletRepository(context: Context, private val sampleWallet: Boolean =
     fun importSnapshots(snapshots: List<TransitCardSnapshot>): CardImportResult {
         val before = _cards.value
         val current = before.toMutableList()
-        var replaced = 0
+        var merged = 0
         for (snapshot in snapshots) {
             val incoming = SavedCardRecord.from(snapshot)
             val index = current.indexOfFirst { it.id == incoming.id || it.sharesApplication(incoming) }
@@ -130,10 +143,10 @@ class CardWalletRepository(context: Context, private val sampleWallet: Boolean =
                 continue
             }
             current[index] = current[index].mergingImported(incoming)
-            replaced += 1
+            merged += 1
         }
         _cards.value = store(before, consolidateMatchingCards(current))
-        return CardImportResult(imported = snapshots.size, replaced = replaced)
+        return CardImportResult(imported = snapshots.size, merged = merged)
     }
 
     private fun update(id: String, mutate: (SavedCardRecord) -> SavedCardRecord) {
@@ -181,6 +194,16 @@ class CardWalletRepository(context: Context, private val sampleWallet: Boolean =
         val consolidated = consolidateMatchingCards(sorted)
         return if (consolidated.size == sorted.size) sorted else store(sorted, consolidated)
     }
+}
+
+/** [cards] with one entry moved and every place renumbered. */
+internal fun movingCard(cards: List<SavedCardRecord>, id: String, toIndex: Int): List<SavedCardRecord> {
+    val from = cards.indexOfFirst { it.id == id }
+    if (from < 0) return cards
+    val to = toIndex.coerceIn(cards.indices)
+    if (from == to) return cards
+    val moved = cards.toMutableList().apply { add(to, removeAt(from)) }
+    return moved.mapIndexed { index, card -> if (card.order == index) card else card.copy(order = index) }
 }
 
 private val walletOrder = compareBy<SavedCardRecord> { it.order }.thenByDescending { it.scannedAt }

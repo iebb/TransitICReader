@@ -23,6 +23,7 @@ three little-endian bytes. These are consequently the actual select payloads:
 | 3 | HSL V2 | `EF2014` | `14 20 EF` |
 | 4 | Waltti | `AB1000` | `00 10 AB` |
 | 5 | Older Clipper DESFire | `F21190` | `90 11 F2` |
+| 6 | ORCA (Seattle) | `F21030` | `30 10 F2` |
 
 The transport supports explicitly selected native responses (leading status)
 or ISO-wrapped responses (trailing `91` and status). It never guesses framing.
@@ -97,6 +98,17 @@ Evidence: [purse, standard-file records and epoch](https://github.com/metrodroid
 [journey fields](https://github.com/metrodroid/metrodroid/blob/b910c1806fd86aa545223baf1d21fc5afe68eee2/src/commonMain/kotlin/au/id/micolous/metrodroid/transit/clipper/ClipperTrip.kt),
 [reload direction](https://github.com/metrodroid/metrodroid/blob/b910c1806fd86aa545223baf1d21fc5afe68eee2/src/commonMain/kotlin/au/id/micolous/metrodroid/transit/clipper/ClipperRefill.kt).
 
+ORCA file `04` has an unsigned big-endian 16-bit USD-cent purse at byte 41. The
+number is the unsigned four-byte value at byte 4 of file `0F` in application
+`FFFFFF`. File `02` holds journeys and file `03` reloads, 48 bytes each: Unix
+seconds at bit 28 (32 bits), amount at bit 120 (15 bits) and, for journeys, the
+event at byte 17. Event `07` is a tap off, whose amount is the part of the fare
+returned; other journeys are charges. Times are displayed in America/Los_Angeles.
+Agencies and stations are not decoded. The 2022 generation is outside this path.
+
+Evidence: [nfcard-kt at 29d250a](https://github.com/missuo/nfcard-kt/tree/29d250a/app/src/main/kotlin/nz/owo/nfcard/nfc/reader) (GPL-3; facts only, no code), which also
+marks this card as untested.
+
 Nonexistent or ambiguous local times at daylight-saving changes return an
 unknown timestamp. Malformed or unavailable fields never use the scan date,
 current date, zero balance or a guessed epoch as a substitute.
@@ -126,7 +138,7 @@ payload are identical; it must preserve changed balances or journeys.
 The pure helpers contain no platform NFC or app model dependencies. The native
 `StoredValueDecoder` adapters map their snapshots to existing app records.
 The root registry owns transaction model/category/currency mapping; unknown
-amounts remain unknown. Shared synthetic vectors verify all five layouts on
+amounts remain unknown. Shared synthetic vectors verify all six layouts on
 Swift and Kotlin, alongside status, chaining, length, AID order, signed purse,
 unsigned serial, pass and timezone guards. These tests establish implementation
 behavior, not physical-card compatibility or access to authenticated files.

@@ -272,6 +272,8 @@
     <string name="text_e2d0a54968ead24e" formatted="false">"삭제"</string>
     <string name="text_48f85536038b050d" formatted="false">"카드 삭제"</string>
     <string name="text_9f14587451c13abc" formatted="false">"카드를 삭제할까요?"</string>
+    <string name="text_642c3a02dbd84b6f" formatted="false">"기록 삭제"</string>
+    <string name="text_acb7c3f6df8cc3d5" formatted="false">"이 기록을 삭제할까요?"</string>
     <string name="text_7fbc8646450aba3a" formatted="false">"데모 — 카드를 스캔하지 않았습니다"</string>
     <string name="text_2fbb5864e74f8775" formatted="false">"충전기"</string>
     <string name="text_9a6c688942fe0d79" formatted="false">"디자인 유형"</string>
@@ -281,6 +283,7 @@
     <string name="text_6f7c506d045e506d" formatted="false">"개발자 모드"</string>
     <string name="text_a872b532132f2225" formatted="false">"개발자용 읽기 가능 블록"</string>
     <string name="text_6ba0bdeccb426d7b" formatted="false">"단말기"</string>
+    <string name="text_ab3728cb1a79b856" formatted="false">"기기 백업"</string>
     <string name="text_10a991731606be91" formatted="false">"단말기 번호"</string>
     <string name="text_cb72ec985b5f3d75" formatted="false">"할인"</string>
     <string name="text_1eb0024aa4d4c21e" formatted="false">"할인 승차"</string>
@@ -399,8 +402,8 @@
     <string name="text_c7ab9b05afa9c446" formatted="false">"백업 가져오기"</string>
     <string name="text_488e323f0c7979c8" formatted="false">"Trip Reader 백업 가져오기"</string>
     <string name="text_02ae3fa8e3baeb17" formatted="false">"가져오기 실패: %@"</string>
-    <string name="text_4b28b7aa1c1f09bd" formatted="false">"카드 %lld개 가져옴 (%lld개 교체)"</string>
-    <string name="text_5fca26fb1c3cded8" formatted="false">"카드 %lld개 가져옴 (%lld개 교체)."</string>
+    <string name="text_a062e9b19284361f" formatted="false">"카드 %lld개 가져옴 (%lld개 병합)"</string>
+    <string name="text_6c1f24436d229666" formatted="false">"카드 %lld개 가져옴 (%lld개 병합)."</string>
     <string name="text_a3140f62fb2b27eb" formatted="false">"Trip Reader에서 카드 %lld장과 기록 %lld건을 가져왔습니다."</string>
     <string name="text_a5920e6affcc1e60" formatted="false">"가져온 디자인"</string>
     <string name="text_e3f47e37659ec981" formatted="false">"사진 가져오는 중..."</string>
@@ -490,6 +493,7 @@
     <string name="text_e2ab0d74b23c5a80" formatted="false">"Macau Pass 디코딩은 TU-Reader(MIT)를 바탕으로 합니다. 저작권 2026 HaoTian22."</string>
     <string name="text_4da173f153f4f59b" formatted="false">"마드리드 온라인 읽기"</string>
     <string name="text_6ead8d1d6f1c6445" formatted="false">"자기 승차권 구매"</string>
+    <string name="text_770ff63800eeec2b" formatted="false">"중국 본토 교통카드"</string>
     <string name="text_b31d6d779f9863c2" formatted="false">"카드 디자인 관리"</string>
     <string name="text_b0b9fe24ffa96291" formatted="false">"수동"</string>
     <string name="text_be176b0015c424b7" formatted="false">"지도"</string>
@@ -511,6 +515,8 @@
     <string name="text_f42007b6c2eefbbc" formatted="false">"월간 승차 횟수 (%@)"</string>
     <string name="text_91de94d82c99d8a7" formatted="false">"추가 정보(선택)"</string>
     <string name="text_3e79aa76da420fcc" formatted="false">"경로를 그리려면 역이 확인된 기록이 더 필요합니다."</string>
+    <string name="text_b58330ac25057a44" formatted="false">"아래로 이동"</string>
+    <string name="text_1359626e7b696434" formatted="false">"위로 이동"</string>
     <string name="text_06eab011be32929d" formatted="false">"새 카드로 이전"</string>
     <string name="text_ff0f72fc068a14e9" formatted="false">"NFC 활성화"</string>
     <string name="text_eb3dae4cfb113b21" formatted="false">"NFC 대기 중"</string>
@@ -896,6 +902,7 @@
     <string name="text_6e4fca06cde37767" formatted="false">"이 파일은 Trip Reader 백업이 아닙니다."</string>
     <string name="text_fba91e7f0a3d5305" formatted="false">"이 페이로드는 READ RECORD가 반환한 APDU 기록 본문에서 상태 워드 9000을 제거한 것입니다."</string>
     <string name="text_3d29af7acd545723" formatted="false">"이 리더는 필요한 카드 명령을 지원하지 않습니다. FeliCa를 읽으려면 ACR122U 호환 리더가 필요합니다."</string>
+    <string name="text_208ec2b39b13f13d" formatted="false">"앱에서만 삭제됩니다. 카드에 기록이 남아 있으면 카드를 다시 스캔할 때 다시 추가됩니다."</string>
     <string name="text_c5ecdc4884ed95fe" formatted="false">"저장된 카드를 지갑에서 제거합니다."</string>
     <string name="text_567a8b5f8f5ce3c5" formatted="false">"티켓"</string>
     <string name="text_ae63e705a5a8c2d8" formatted="false">"승차권 종류"</string>
@@ -1008,6 +1015,7 @@
     <string name="text_f14334788e02b975" formatted="false">"지갑 순서"</string>
     <string name="text_37d8db490c1ebf33" formatted="false">"어떤 문제가 있었나요? 어떤 기능이 있으면 좋을까요?"</string>
     <string name="text_eaf88324289db8ab" formatted="false">"어떤 데이터가 공유되나요?"</string>
+    <string name="text_00658f9010f3ed9b" formatted="false">"Android 설정에서 기기 백업을 켜면 카드, 가져온 카드 앞면 및 설정이 포함됩니다."</string>
     <string name="text_582785219fc2383e" formatted="false">"활성화하면 KS X 6924 스캔이 읽기 전용 APDU로 모든 SFI를 탐색하고 읽을 수 있는 모든 레코드와 short-EF 바이너리 블록을 Raw Data에 보관합니다. 스캔 시간이 길어집니다."</string>
     <string name="text_41c3b1fb208c5473" formatted="false">"활성화하면 지원되는 T-money 및 EZL/Cashbee 카드를 읽을 때 형식 분석용 기술 승차 기록을 업로드합니다. 업로드 항목은 카드 ID와 원본 바이트의 중복 제거 해시, 해시 처리된 카드 ID, 카드 ID의 마지막 4글자, 바이트 0x05–0x08, 바이트 0x09–0x0A 및 전체 원본 바이트입니다. HTTPS로 업로드하며 언제든지 끌 수 있습니다."</string>
     <string name="text_9de81a1cc729b72a" formatted="false">"창구 차감"</string>

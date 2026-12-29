@@ -1,5 +1,8 @@
 package ad.neko.cardbal.android.ui
 
+import ad.neko.cardbal.android.data.DualCurrencyBalance
+import ad.neko.cardbal.android.data.ImageFaceEnhancer
+import ad.neko.cardbal.android.data.SavedCardRecord
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -55,10 +58,8 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -87,9 +88,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ad.neko.cardbal.android.data.DualCurrencyBalance
-import ad.neko.cardbal.android.data.ImageFaceEnhancer
-import ad.neko.cardbal.android.data.SavedCardRecord
 
 enum class WalletCardMode { Hero, Compact }
 
@@ -298,85 +296,6 @@ private fun BalanceValueRow(title: String, value: String, modifier: Modifier = M
 }
 
 @Composable
-fun CardListItem(
-    card: SavedCardRecord,
-    transactionCount: Int,
-    tripCount: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    ElevatedCard(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            WalletCard(
-                card = card,
-                mode = WalletCardMode.Compact,
-                modifier = Modifier.width(168.dp),
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    cardTitle(card),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    card.displayedSerialNumber,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (card.visibleBalance.isNotBlank()) {
-                    Text(
-                        tr(card.visibleBalance),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CountPill("$transactionCount Tx")
-                    CountPill("$tripCount Trips")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CountPill(label: String) {
-    Surface(
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-    ) {
-        Text(
-            tr(label),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
 private fun BoxScope.FrostedHeader(face: @Composable (Modifier) -> Unit) {
     // Blurs and darkens the top strip of a card design so its own logos never sit under the
     // name, number and balance; the strip matches the part of a stacked card that stays visible.
@@ -493,26 +412,18 @@ fun ad.neko.cardbal.android.data.SavedCardColor.toColor(): Color {
     return Color(red = red.toFloat(), green = green.toFloat(), blue = blue.toFloat())
 }
 
+/** A small card face for lists. */
 @Composable
-fun CompactCardRow(card: SavedCardRecord, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.fillMaxWidth().padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Filled.CreditCard, contentDescription = null)
-        }
-        Column(Modifier.weight(1f)) {
-            Text(cardTitle(card), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(card.displayedSerialNumber, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Text(tr(card.visibleBalance), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+fun CardThumbnail(card: SavedCardRecord, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val imported = remember(card.faceImageFileName) { importedFaceImageFor(context, card.faceImageFileName, maxDimension = 200) }
+        ?.takeIf { card.finalIsUsingImage }
+    val bitmap = imported ?: rememberRemoteFace(card)
+    val drawable = offlineDrawableFor(card)
+    val shape = modifier.size(width = 46.dp, height = 29.dp).clip(RoundedCornerShape(4.dp))
+    when {
+        bitmap != null -> Image(bitmap, contentDescription = null, modifier = shape, contentScale = ContentScale.Crop)
+        drawable != null -> Image(painterResource(drawable), contentDescription = null, modifier = shape, contentScale = ContentScale.Crop)
+        else -> Box(shape.background(cardBrush(card, card.color.toColor())))
     }
 }

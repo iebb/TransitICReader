@@ -13,18 +13,25 @@ import java.time.ZoneId
 /** Independent implementation of public PBOC wire facts. See docs/decoding/china-local.md. */
 internal object ChineseLocalProtocol {
     class SuzhouPIN(val cardInfo: ByteArray, val digits: ByteArray)
-    enum class Kind(val aids: List<String>, val family: String, val city: String) {
+    enum class Kind(val aids: List<String>, val family: String, val city: String?) {
         // Specific names before Beijing's generic short ones.
         Shenzhen(listOf("5041592E535A54"), "Shenzhen Tong", "Shenzhen"),
         Wuhan(listOf("4150312E5748435443"), "Wuhan Tong", "Wuhan"),
         // The purse is PAY.TICL; PAY.APPY holds the card details (and is tried for the purse when TICL is absent).
         Lingnan(listOf(LINGNAN_PURSE_AID, LINGNAN_INFO_AID), "Lingnan Pass", "Guangzhou"),
         Suzhou(listOf("535558494E2E4444463031"), "Suzhou Citizen Card", "Suzhou"),
-        Beijing(listOf("4F43", "50424F43"), "Beijing Yikatong", "Beijing");
+        Beijing(listOf("4F43", "50424F43"), "Beijing Yikatong", "Beijing"),
+        // A purse found by file ID whose application gives no name that identifies the issuer.
+        Unnamed(emptyList(), "Mainland Transit Card", null);
         companion object { fun from(family: String) = entries.firstOrNull { it.family.equals(family, true) } }
     }
     const val LINGNAN_PURSE_AID = "5041592E5449434C" // PAY.TICL
     const val LINGNAN_INFO_AID = "5041592E41505059" // PAY.APPY
+    /** The standard purse directory (DF 1001 of the master file), reported as the AID of a purse read there. */
+    const val PURSE_DF = "1001"
+    private const val TIANFU_AID = "D156000015B9ABB9B2D3A6D3C3"
+    /** Applications with their own readers. On such a card DF 1001 is not another purse. */
+    private val otherPurses = listOf("A000000632010105", "A00000000386980701", MacauPassDecoder.APPLICATION_AID, TIANFU_AID)
     /** Lingnan Pass member cards by issuer code (byte 49 of the PAY.APPY details) to card name and issuing city, as Trip Reader names them. */
     val lingnanIssuers = mapOf(
         1 to ("羊城通" to "广州市"), 17 to ("广佛通" to "佛山市"), 48 to ("红海通" to "汕尾市"), 53 to ("五邑通" to "江门市"),
@@ -89,6 +96,44 @@ internal object ChineseLocalProtocol {
             return null
         }
         fun select(aid: String) = command(Iso7816Protocol.selectCommand(aid))
+        /** Ledger records from the current application, or [first] if its record 1 was already read. */
+        fun ledger(recordP2: Int, first: ByteArray?): List<Record> = buildList {
+            for (number in 1..30) {
+                val bytes = (if (number == 1) first else command(byteArrayOf(0, 0xB2.toByte(), number.toByte(), recordP2.toByte(), 23))) ?: break
+                if (bytes.size != 23 || bytes.all { it == 0.toByte() || it == 0xFF.toByte() }) break
+                add(Record(number, bytes))
+            }
+        }
+        var named: Kind? = null
+        /**
+         * The purse of a card that answers by file ID rather than by application name: master file
+         * 3F00, then DF 1001. Beijing cards keep their details in the master file.
+         */
+        fun readByFileID(): Result? {
+            if (named != null && named != Kind.Shenzhen && named != Kind.Beijing) return null
+            if (otherPurses.any { select(it) != null }) return null
+            if (command("00A40000023F0000".hexToBytes()) == null && select("315041592E5359532E4444463031") == null) return null
+            fun file(sfi: Int) = command(byteArrayOf(0, 0xB0.toByte(), (0x80 or sfi).toByte(), 0, 0))
+            val beijingInfo = file(4)
+            val beijing = metadata(Kind.Beijing, beijingInfo, null, null, byteArrayOf()).takeIf { it.first != null && it.second != null && it.third != null }
+            val selection = command("00A4000002100100".hexToBytes()) ?: return null
+            val dfName = tlv(0x84, selection)?.hexString()?.uppercase()
+            val kind = when {
+                beijing != null -> Kind.Beijing
+                named == Kind.Shenzhen || dfName in Kind.Shenzhen.aids -> Kind.Shenzhen
+                else -> Kind.Unnamed
+            }
+            val files = mutableListOf<File>()
+            val info = if (kind == Kind.Beijing) beijingInfo else file(0x15)
+            info?.let { files.add(File(if (kind == Kind.Beijing) 4 else 0x15, it)) }
+            val metadata = beijing ?: metadata(kind, info, null, null, selection)
+            // DF 1001 is common to many PBOC cards, so an unnamed one needs a complete details file.
+            if (kind == Kind.Unnamed && (metadata.first == null || metadata.second == null || metadata.third == null)) return null
+            val balance = command("805C000204".hexToBytes()) ?: return null
+            val minor = balanceMinor(balance) ?: return null
+            val first = command("00B201C417".hexToBytes()) ?: command("00B201C400".hexToBytes())
+            return Result(kind, PURSE_DF, selection, balance, minor, metadata.first, metadata.second, metadata.third, files, ledger(0xC4, first))
+        }
         for (kind in Kind.entries) {
             // Lingnan Pass keeps its details in PAY.APPY: SFI 15 (Trip Reader reads all 70 bytes), else the
             // shorter FCI tag 9F0C copy that NFSee reads.
@@ -99,6 +144,7 @@ internal object ChineseLocalProtocol {
             for (aid in kind.aids) {
                 if (kind == Kind.Lingnan && aid == LINGNAN_INFO_AID && lingnanInfo == null) continue // Already tried above.
                 val selection = select(aid) ?: continue
+                if (named == null) named = kind
                 var usesPurseDF = false
                 val suzhouInfo = if (kind == Kind.Suzhou) command("00B0950000".hexToBytes()) else null
                 val balanceCommand = (if (kind == Kind.Suzhou) "805C000104" else "805C000204").hexToBytes()
@@ -156,31 +202,27 @@ internal object ChineseLocalProtocol {
                 if (kind == Kind.Beijing && (metadata.first == null || metadata.second == null || metadata.third == null)) continue
                 if (kind != Kind.Suzhou) select(aid)
                 if (usesPurseDF) command("00A4000002100100".hexToBytes())
-                val records = mutableListOf<Record>(); var recordP2 = 0xC4
-                for (number in 1..30) {
-                    var payload = command(byteArrayOf(0, 0xB2.toByte(), number.toByte(), recordP2.toByte(), 23))
-                    if (number == 1 && payload == null && kind != Kind.Suzhou) {
-                        for (path in listOf("10010018", "0018")) {
-                            select(aid)
-                            val bytes = path.hexToBytes()
-                            if (command(byteArrayOf(0, 0xA4.toByte(), 8, 0, bytes.size.toByte()) + bytes + byteArrayOf(0)) != null) {
-                                recordP2 = 4
-                                payload = command(byteArrayOf(0, 0xB2.toByte(), 1, recordP2.toByte(), 23))
-                                if (payload != null) break
-                            }
+                var recordP2 = 0xC4
+                var firstRecord = command(byteArrayOf(0, 0xB2.toByte(), 1, recordP2.toByte(), 23))
+                if (firstRecord == null && kind != Kind.Suzhou) {
+                    for (path in listOf("10010018", "0018")) {
+                        select(aid)
+                        val bytes = path.hexToBytes()
+                        if (command(byteArrayOf(0, 0xA4.toByte(), 8, 0, bytes.size.toByte()) + bytes + byteArrayOf(0)) != null) {
+                            recordP2 = 4
+                            firstRecord = command(byteArrayOf(0, 0xB2.toByte(), 1, recordP2.toByte(), 23))
+                            if (firstRecord != null) break
                         }
                     }
-                    val bytes = payload ?: break
-                    if (bytes.size != 23 || bytes.all { it == 0.toByte() || it == 0xFF.toByte() }) break
-                    records.add(Record(number, bytes))
                 }
+                val records = ledger(recordP2, firstRecord)
                 val details = lingnanInfo?.takeIf { kind == Kind.Lingnan && aid != LINGNAN_INFO_AID }
                 return Result(kind, aid, selection, balance.takeIf { minor != null }, minor, metadata.first, metadata.second, metadata.third, files, records,
                     details?.let { LINGNAN_INFO_AID }, details?.first,
                     info?.takeIf { kind == Kind.Lingnan && it.size > 49 }?.let { it[49].toInt() and 255 }, balanceAccess)
             }
         }
-        return null
+        return readByFileID()
     }
     private fun metadata(kind: Kind, data: ByteArray?, serialFile: ByteArray?, validityFile: ByteArray?, selection: ByteArray): Triple<String?, String?, String?> {
         val info = data ?: if (kind == Kind.Shenzhen) tlv(0x8C, selection) else null
@@ -198,6 +240,8 @@ internal object ChineseLocalProtocol {
             }
             Kind.Wuhan -> serialFile?.takeIf { it.size >= 5 }?.copyOfRange(0, 5)?.takeIf(::validSerial)?.hexString()
             Kind.Beijing -> info?.takeIf { it.size >= 32 }?.copyOfRange(0, 8)?.takeIf(::validSerial)?.hexString()
+            // The whole card-number field; how an unknown issuer prints it is not known.
+            Kind.Unnamed -> info?.takeIf { it.size >= 28 }?.copyOfRange(10, 20)?.takeIf(::validSerial)?.hexString()
             // Card number: bytes 11-15 of the details (NFSee, Trip Reader).
             Kind.Lingnan -> info?.takeIf { it.size >= 16 }?.copyOfRange(11, 16)?.takeIf(::validSerial)?.hexString()
         }
@@ -279,8 +323,8 @@ class ChineseLocalDecoder internal constructor(
             if (uid.isBlank() && result.serial == null) return null
             // A Lingnan Pass member card (羊城通, 广佛通, …) is named like a T-Union city card.
             val issuer = result.issuer?.let { ChineseLocalProtocol.lingnanIssuers[it] }
-            val fields = mutableListOf(ResultField("Brand", issuer?.first ?: result.kind.family),
-                ResultField("Issuing City", issuer?.second ?: result.kind.city), ResultField("Currency", "CNY"))
+            val fields = listOfNotNull(ResultField("Brand", issuer?.first ?: result.kind.family),
+                (issuer?.second ?: result.kind.city)?.let { ResultField("Issuing City", it) }, ResultField("Currency", "CNY")).toMutableList()
             result.serial?.let { fields.add(ResultField("Card Number", it)) }
             result.issueDate?.let { fields.add(ResultField("Issue Date", it)) }
             result.expiryDate?.let { fields.add(ResultField("Expiry Date", it)) }

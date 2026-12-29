@@ -113,12 +113,62 @@
     check(fallback?.serial == beijing["serial"] as? String && fallback?.balanceMinor == 1234 && fallback?.records.count == 1, "Beijing MF/purse DF/log path fallback")
     let invalidStatus = await ChineseLocalProtocol.read { _ in (Data(), 0x90, 1) }
     check(invalidStatus == nil, "Non-9000 success accepted")
+    try await testChineseLocalByFileID(fixture: fixture, histories: histories)
     try await testChineseLocalBesideCityUnion(fixture: fixture, histories: histories)
     try await testLingnanPass(fixture: fixture, histories: histories)
     try await testChineseLocalBesideMacauPass(fixture: fixture, histories: histories)
     try await testChineseLocalDetailsAsTripReader(fixture: fixture)
     print("PASS: China local balances, histories, identities, persistence and APDU procedures")
 }
+/// Cards that know their files only by ID: details in the master file or in DF 1001.
+@MainActor func testChineseLocalByFileID(fixture: [String: Any], histories: [[String: Any]]) async throws {
+    let cards = fixture["cards"] as! [[String: Any]]
+    let shenzhen = cards[0], beijing = cards[2]
+    func read(master: String? = nil, purse: String? = nil, fci: String = "", names: Set<String> = [],
+              kinds: [ChineseLocalProtocol.Kind] = ChineseLocalProtocol.Kind.allCases) async -> (ChineseLocalProtocol.Result?, [String]) {
+        var file = ""; var commands: [String] = []
+        let ok: (UInt8, UInt8) = (0x90, 0), missing = (Data(), UInt8(0x6A), UInt8(0x82))
+        let result = await ChineseLocalProtocol.read(kinds: kinds) { command in
+            commands.append(command.hexString)
+            switch command.hexString {
+            case "00A40000023F0000": file = "mf"; return (Data(), ok.0, ok.1)
+            case "00A4000002100100" where file == "mf": file = "purse"; return (Data(hexString: fci), ok.0, ok.1)
+            case "00B0840000" where file == "mf" && master != nil: return (Data(hexString: master!), ok.0, ok.1)
+            case "00B0950000" where file == "purse" && purse != nil: return (Data(hexString: purse!), ok.0, ok.1)
+            case "805C000204" where file == "purse": return (Data(hexString: "000004D2"), ok.0, ok.1)
+            case "00B201C417" where file == "purse": return (Data(hexString: histories[0]["hex"] as! String), ok.0, ok.1)
+            default:
+                guard command[1] == 0xA4, command[2] == 4, names.contains(Data(command.dropFirst(5).dropLast()).hexString) else { return missing }
+                file = "named"; return (Data(), ok.0, ok.1)
+            }
+        }
+        return (result, commands)
+    }
+    let generic = "00000000000000000000" + "01234567890123456789" + "20240101" + "20301231" + "0000"
+    let szt = shenzhen["info"] as! String
+    let old = await read(master: beijing["info"] as? String).0
+    check(old?.kind == .beijing && old?.serial == beijing["serial"] as? String && old?.aid == "1001"
+          && old?.balanceMinor == 1234 && old?.records.count == 1, "Beijing purse by file ID")
+    let named = await read(purse: szt, fci: "6F0984075041592E535A54").0
+    check(named?.kind == .shenzhen && named?.serial == shenzhen["serial"] as? String, "Shenzhen purse named by its DF")
+    let behindName = await read(purse: szt, names: ["5041592E535A54"]).0
+    check(behindName?.kind == .shenzhen, "Shenzhen purse reached only through DF 1001")
+    let (unnamed, commands) = await read(purse: generic)
+    check(unnamed?.kind == .unnamed && unnamed?.serial == "01234567890123456789" && unnamed?.kind.city == nil, "Unnamed purse guessed to be a city's")
+    check(commands.allSatisfy { ["A4", "B0", "B2", "5C"].contains($0.dropFirst(2).prefix(2)) }, "Unexpected command by file ID")
+    let bare = await read().0, undated = await read(purse: String(repeating: "00", count: 30)).0
+    check(bare == nil && undated == nil, "Purse without details accepted")
+    for name in ["A000000632010105", "A00000000386980701", "B0C4C3C5CDA8C7AEB0FC", "D156000015B9ABB9B2D3A6D3C3", "4150312E5748435443"] {
+        let other = await read(purse: generic, names: [name]).0
+        check(other == nil, "File ID read beside \(name)")
+    }
+    let (builtIn, selected) = await read(purse: generic, kinds: [.shenzhen, .wuhan, .lingnan, .suzhou])
+    check(builtIn == nil && !selected.contains("00A40000023F0000"), "Core NFC selected a file ID")
+    check(ChineseLocalProtocol.shenzhenFeliCaBalanceMinor(Data(hexString: "000002A3000000000000000000000000")) == 3250
+          && ChineseLocalProtocol.shenzhenFeliCaBalanceMinor(Data(count: 16)) == nil
+          && ChineseLocalProtocol.shenzhenFeliCaBalanceMinor(Data(repeating: 0xFF, count: 16)) == nil, "Older Shenzhen Tong purse")
+}
+
 /// Trip Reader 1.7.17 layouts: Shenzhen Tong SFI 1A expiry and stations, Lingnan Pass record cities.
 @MainActor func testChineseLocalDetailsAsTripReader(fixture: [String: Any]) async throws {
     let shenzhen = (fixture["cards"] as! [[String: Any]])[0], szt = shenzhen["aid"] as! String

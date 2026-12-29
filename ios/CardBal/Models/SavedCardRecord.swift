@@ -86,7 +86,7 @@ enum SavedCardMarkerShape: String, Codable, CaseIterable, Identifiable {
 }
 
 struct SavedCardRecord: Codable, Hashable, Identifiable {
-    let id: String
+    var id: String
     var cardFamily: String
     var markerSymbolName: String?
     var markerColor: SavedCardColor
@@ -274,6 +274,7 @@ struct SavedCardRecord: Codable, Hashable, Identifiable {
         case .wuhan: return "武汉通"
         case .beijing: return "北京市政交通一卡通"
         case .suzhou: return "苏州市民卡"
+        case .unnamed: return nil
         case .lingnan:
             let names = ChineseLocalProtocol.lingnanIssuers.values.map(\.card)
             return [fields.first { $0.title == "Brand" }?.value, region].compactMap { $0 }.first(where: names.contains) ?? "岭南通"
@@ -611,6 +612,32 @@ extension SavedCardRecord {
         self.faceImageFileName = nil
         self.order = 0
         self.isPinned = nil
+    }
+
+    /// Never customised: a first scan's look, which a backup's may replace.
+    var hasDefaultLook: Bool {
+        faceImageFileName == nil && isUsingImage == nil && markerSymbolName == nil
+            && design == .classic && color == Self.defaultColor(for: cardFamily)
+    }
+
+    mutating func copyLook(from card: SavedCardRecord) {
+        markerSymbolName = card.markerSymbolName
+        markerColor = card.markerColor
+        markerOuterColor = card.markerOuterColor
+        markerShape = card.markerShape
+        isUsingImage = card.isUsingImage
+        hideTitleOnImage = card.hideTitleOnImage
+        hideSerialNumber = card.hideSerialNumber
+        frostedHeader = card.frostedHeader
+        imageFaceEnhancer = card.imageFaceEnhancer
+        autoImageTextColors = card.autoImageTextColors
+        autoTitleTextColor = card.autoTitleTextColor
+        autoBalanceTextColor = card.autoBalanceTextColor
+        titleTextColorOverride = card.titleTextColorOverride
+        balanceTextColorOverride = card.balanceTextColorOverride
+        color = card.color
+        design = card.design
+        faceImageFileName = card.faceImageFileName
     }
 
     private static func defaultColor(for family: String) -> SavedCardColor {

@@ -8,7 +8,7 @@ import ad.neko.cardbal.android.util.hexString
 import kotlinx.datetime.Instant
 
 internal object AdditionalCardHistory {
-    private val families=setOf("ez-link","nets flashpay","concession","cepas","opal","hsl","waltti","clipper","calypso","lignes d'azur card","navigo","opus","mobib","rav-kav", "lisboa viva")
+    private val families=setOf("ez-link","nets flashpay","concession","cepas","opal","hsl","waltti","clipper","orca","calypso","lignes d'azur card","navigo","opus","mobib","rav-kav", "lisboa viva")
     fun handles(family:String)=family.lowercase() in families
     fun merge(records:List<String>):List<String> = CalypsoProtocol.mergeHistory(records).distinctBy { raw ->
         val b=raw.hexToBytes()
@@ -33,7 +33,7 @@ internal object AdditionalCardHistory {
                 type=h.type,category=category,location=h.userData,rawData=raw,currencyCode="SGD",fractionDigits=2,
                 issuerTimeZone="Asia/Singapore",amountIsSigned=true,amountKnown=h.hasMonetaryAmount)
         }
-        val canonical=mapOf("opal" to "Opal","hsl" to "HSL","waltti" to "Waltti","clipper" to "Clipper")[name]
+        val canonical=mapOf("opal" to "Opal","hsl" to "HSL","waltti" to "Waltti","clipper" to "Clipper","orca" to "ORCA")[name]
         if(canonical!=null) {
             val h=StoredValueProtocol.parseHistories(if(context.isEmpty()) listOf(raw) else merge(context),canonical).firstOrNull{it.rawEnvelope==raw} ?: return null
             val category=when {h.kind=="reload"->TransactionCategory.topUp;h.label=="Tap on"->TransactionCategory.tapOn;h.label=="Tap off"->TransactionCategory.tapOff;else->TransactionCategory.train}

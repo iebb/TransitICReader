@@ -14,7 +14,7 @@ struct JapaneseICDecoder: TransitCardDecoder {
     static func decode(tag: CardTag, scannedAt: Date, onlySystemCodes: Set<String>?) async throws -> TransitCardSnapshot {
         guard case .feliCa(let feliCa) = tag else { throw NFCTestError.unsupportedCard }
 
-        let shenzhen = onlySystemCodes == nil ? await readShenzhenNumber(card: feliCa, scannedAt: scannedAt) : nil
+        let shenzhen = onlySystemCodes == nil ? await readShenzhenTong(card: feliCa, scannedAt: scannedAt) : nil
         var primarySnapshot: TransitCardSnapshot?
         for profile in FeliCaProfile.all where onlySystemCodes?.contains(profile.systemCode) ?? true {
             if shenzhen != nil && profile.systemCode != "8008" { continue }
@@ -78,23 +78,29 @@ struct JapaneseICDecoder: TransitCardDecoder {
         throw NFCTestError.unsupportedCard
     }
 
-    private static func readShenzhenNumber(card: FeliCaCard, scannedAt: Date) async -> TransitCardSnapshot? {
+    private static func readShenzhenTong(card: FeliCaCard, scannedAt: Date) async -> TransitCardSnapshot? {
         let system = Data([0x80, 0x05])
         guard let (pmm, selected) = try? await card.polling(systemCode: system, requestCode: .systemCode, timeSlot: .max1),
-              selected == system,
-              let (status1, status2, blocks) = try? await card.readWithoutEncryption(
-                serviceCodeList: [Data([0x09, 0x00])], blockList: [Data([0x80, 0x00])]),
-              status1 == 0, status2 == 0, blocks.count == 1, blocks[0].count == 16 else { return nil }
-        let value = blocks[0].suffix(4).reversed().reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-        guard (1...999_999_999).contains(value) else { return nil }
-        let number = String(format: "%09u", value)
+              selected == system else { return nil }
+        func block(_ service: [UInt8]) async -> Data? {
+            guard let (status1, status2, blocks) = try? await card.readWithoutEncryption(
+                    serviceCodeList: [Data(service)], blockList: [Data([0x80, 0x00])]),
+                  status1 == 0, status2 == 0, blocks.count == 1, blocks[0].count == 16 else { return nil }
+            return blocks[0]
+        }
+        let value = await block([0x09, 0x00])?.suffix(4).reversed().reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        let number = value.flatMap { (1...999_999_999).contains($0) ? String(format: "%09u", $0) : nil }
+        let purse = await block([0x18, 0x01])
+        let balance = purse.flatMap(ChineseLocalProtocol.shenzhenFeliCaBalanceMinor)
+        guard number != nil || balance != nil else { return nil }
         let idm = card.currentIDm.hexString.uppercased()
         return TransitCardSnapshot(
             technology: "FeliCa", cardFamily: "Shenzhen Tong", identifierLabel: "IDm",
             identifierValue: formatFeliCaIDm(idm), rawIdentifierValue: idm, pmm: pmm.hexString,
-            systemCode: "8005", selectedAID: nil, balanceText: nil, balanceDetail: nil,
-            realSerialNumber: number, region: "Shenzhen", resultFields: [ResultField(title: "Card Number", value: number)],
-            rawSections: [], rawTransactions: [], rawTransitHistory: [], scannedAt: scannedAt)
+            systemCode: "8005", selectedAID: nil,
+            balanceText: balance.map { formatCurrency(amount: Decimal($0) / 100, code: "CNY", fractionDigits: 2) }, balanceDetail: nil,
+            realSerialNumber: number, region: "Shenzhen", resultFields: number.map { [ResultField(title: "Card Number", value: $0)] } ?? [],
+            rawSections: purse.map { [RawDataSection(title: "Decoded Balance", fields: [RawDataField(title: "Raw Block", value: $0.hexString)])] } ?? [], rawTransactions: [], rawTransitHistory: [], scannedAt: scannedAt)
     }
     
     private static func createSnapshot(feliCa: FeliCaCard, profile: FeliCaProfile, parsedBalance: ParsedBalance, scannedAt: Date) async -> TransitCardSnapshot {

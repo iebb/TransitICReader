@@ -111,6 +111,10 @@ class TransactionDecoder internal constructor(
         )
     }
 
+    /** [card] without the record behind one history row. */
+    fun removingRecord(card: SavedCardRecord, transaction: TransitTransaction): SavedCardRecord =
+        card.removingRecord(transaction) { transactionsFor(it) }
+
     fun routePointsFor(card: SavedCardRecord): List<StationPoint> {
         return stationPinsFor(card)
     }
@@ -256,7 +260,7 @@ class TransactionDecoder internal constructor(
     private fun isTUnionFamily(family: String) = family.lowercase().let { "union" in it || "china" in it }
 
     private fun isKoreanFamily(family: String) = family.lowercase().let {
-        it.contains("t-money") || it.contains("ezl") || it.contains("cashbee") || it == "namane"
+        it.contains("t-money") || it.contains("ezl") || it.contains("cashbee") || it in setOf("namane", "moiba", "k-cash")
     }
 
     private val busCategories = setOf(TransactionCategory.bus, TransactionCategory.busOn, TransactionCategory.busOff)
@@ -387,7 +391,7 @@ class TransactionDecoder internal constructor(
                 }
             }
             card.technology == "ISO7816" && ("union" in family || "china" in family) -> decodeTUnion(data, raw, index, kind, contextBytes, busRoutes)
-            card.technology == "ISO7816" && (family.contains("t-money") || family.contains("cashbee") || family.contains("ezl") || family=="u-money" || family=="namane" || family=="climate card") -> {
+            card.technology == "ISO7816" && (family.contains("t-money") || family.contains("cashbee") || family.contains("ezl") || family=="u-money" || family in setOf("namane","moiba","k-cash","climate card")) -> {
                 val mode=if(data.size==52) JapaneseCardFormats.uint(data,9,2).toInt() else null
                 val location=if(data.size==52) data.copyOfRange(5,11).joinToString(""){"%02X".format(it)} else null
                 val event=if(data.size==52) data[2].toInt() and 255 else null
@@ -452,6 +456,7 @@ class TransactionDecoder internal constructor(
             exitStation = exit?.name,
             entryStationCode = entryCode?.let { "0x%05X".format(it) },
             exitStationCode = exitCode?.let { "0x%05X".format(it) },
+            issuerTimeZone = "Asia/Tokyo",
             rawData = raw,
         )
     }
@@ -508,6 +513,7 @@ class TransactionDecoder internal constructor(
             exitStation = if (category == TransactionCategory.trainOff) station?.name else null,
             entryStationCode = if (category == TransactionCategory.trainOn && station != null) "0x%05X".format(resolvedStationCode) else null,
             exitStationCode = if (category == TransactionCategory.trainOff && station != null) "0x%05X".format(resolvedStationCode) else null,
+            issuerTimeZone = "Asia/Tokyo",
             rawData = raw,
         )
     }
@@ -549,6 +555,7 @@ class TransactionDecoder internal constructor(
             type = label,
             category = category,
             balanceAfter = balance,
+            issuerTimeZone = "Asia/Tokyo",
             rawData = raw,
         )
     }
@@ -855,4 +862,49 @@ internal fun bcdTime(data: ByteArray, start: Int): String? {
     val second = bcd(data[start + 2])
     if (hour !in 0..23 || minute !in 0..59 || second !in 0..59) return null
     return "%02d:%02d".format(hour, minute)
+}
+
+/**
+ * This card without the record behind one row of its [history]. A row can stand for several saved
+ * records: a payment and its trip, or the same payment in two applications. Removing only the
+ * shown one would reveal the others in its place, so they go too.
+ */
+internal fun SavedCardRecord.removingRecord(
+    transaction: TransitTransaction,
+    history: (SavedCardRecord) -> List<TransitTransaction>,
+): SavedCardRecord {
+    val raw = transaction.rawData ?: return this
+    fun key(tx: TransitTransaction) = tx.sourceApplicationID to tx.rawData?.uppercase()
+    val shown = history(this).mapTo(mutableSetOf(), ::key)
+    var result = removingRaw(transaction.sourceApplicationID, raw)
+    if (result == this) return this
+    while (true) {
+        val revealed = history(result).filter { key(it) !in shown && it.date == transaction.date }
+        val next = revealed.fold(result) { card, tx -> tx.rawData?.let { card.removingRaw(tx.sourceApplicationID, it) } ?: card }
+        if (next == result) return result
+        result = next
+    }
+}
+
+/** Drops the saved records that are [raw], or that history shows as [raw] after normalizing them. */
+private fun SavedCardRecord.removingRaw(applicationID: String?, raw: String): SavedCardRecord {
+    fun matches(family: String, hex: String) = hex.equals(raw, true) ||
+        mergeCardHistory(family, emptyList(), listOf(hex)).singleOrNull().equals(raw, true)
+    val apps = applications
+    if (apps.isNullOrEmpty()) {
+        return copy(
+            rawTransactions = rawTransactions.filterNot { matches(cardFamily, it) },
+            rawTransitHistory = rawTransitHistory.filterNot { matches(cardFamily, it) },
+        )
+    }
+    val kept = apps.map { app ->
+        if (applicationID != null && app.id != applicationID) app
+        else app.copy(records = app.records.filterNot { matches(app.cardFamily, it.hex) })
+    }
+    if (kept == apps) return this
+    return copy(
+        applications = kept,
+        rawTransactions = kept.flatMap { app -> app.records.filter { it.kind == "transaction" }.map { it.hex } },
+        rawTransitHistory = kept.flatMap { app -> app.records.filter { it.kind == "transit" }.map { it.hex } },
+    )
 }

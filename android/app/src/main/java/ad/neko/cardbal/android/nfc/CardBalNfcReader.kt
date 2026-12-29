@@ -96,7 +96,7 @@ class CardBalNfcReader : ViewModel() {
         if (pin == null && _isScanning.value) return
         val registration = register(pin) ?: return
         try {
-            adapter.enableReaderMode(activity, { tag -> onTagDiscovered(registration, tag) }, registration.type.flags, null)
+            adapter.enableReaderMode(activity, { tag -> onTagDiscovered(activity, registration, tag) }, registration.type.flags, null)
             hasStarted = true
             DebugLog.log("Scan", "Reader mode on: ${registration.type}")
         } catch (failure: RuntimeException) {
@@ -166,10 +166,16 @@ class CardBalNfcReader : ViewModel() {
         }, 60_000)
     }
 
-    private fun onTagDiscovered(registration: Registration, tag: Tag) {
+    /** Until when a phone found by a restarted scan is the one that was just tried. */
+    @Volatile private var phoneHandledUntil = 0L
+
+    private fun onTagDiscovered(activity: Activity, registration: Registration, tag: Tag): Boolean {
+        val isPhone = registration.type == NfcScanType.All && isPhoneWithoutTransitCard(tag.id, tag.techList)
+        // Left alone, it stays connected until it is lifted, so it is not found over and over.
+        if (isPhone && System.nanoTime() - phoneHandledUntil < 0) return false
         val scannedAt = Clock.System.now()
         val declined = mutableListOf<String>()
-        readTag(registration, tag.techList) { decoder ->
+        val read = readTag(registration, tag.techList) { decoder ->
             val name = decoder.javaClass.simpleName
             runCatching {
                 if (!decoder.canDecode(tag)) return@readTag null
@@ -180,13 +186,69 @@ class CardBalNfcReader : ViewModel() {
                 .getOrNull()
         }
         if (declined.isNotEmpty()) DebugLog.log("Scan", "Not for this tag: " + declined.joinToString(", "))
+        if (!read && isPhone) lookForFeliCa(activity, registration)
+        return read
     }
 
-    internal fun readTag(registration: Registration, technologies: Array<String>, attempt: (TransitCardDecoder) -> TransitCardSnapshot?) {
+    /**
+     * A phone or watch answers NFC-A first with its payment cards; a Suica or PASMO in the same
+     * wallet answers only FeliCa polling. Polls FeliCa alone for a moment, then everything again.
+     */
+    private fun lookForFeliCa(activity: Activity, registration: Registration) {
+        val adapter = NfcAdapter.getDefaultAdapter(activity) ?: return
+        val handler = android.os.Handler(activity.mainLooper)
+        fun isCurrent() = synchronized(this) { current === registration }
+        fun setStatus(from: String, to: String) = synchronized(this) {
+            if (current === registration && _status.value == from) _status.value = to
+        }
+        // Changing the flags alone waits until the present phone leaves; stopping first lets go of it.
+        fun poll(flags: Int, pause: Long, callback: (Tag) -> Unit) {
+            if (!isCurrent()) return
+            runCatching { adapter.disableReaderMode(activity) }
+            handler.postDelayed({
+                if (isCurrent()) runCatching { adapter.enableReaderMode(activity, { callback(it) }, flags, null) }
+                    .onFailure { DebugLog.log("Scan", "Polling not changed: " + DebugLog.describe(it)) }
+            }, pause)
+        }
+        val found = java.util.concurrent.atomic.AtomicBoolean()
+        fun everything() {
+            phoneHandledUntil = System.nanoTime() + 2_000_000_000
+            poll(registration.type.flags, 0) { onTagDiscovered(activity, registration, it) }
+        }
+        fun attempt(number: Int) {
+            if (found.get() || !isCurrent()) return
+            if (number == FELICA_ATTEMPTS) {
+                setStatus("Reading card...", "Unsupported card type.")
+                return everything()
+            }
+            // Some phones change to the transit card only after the reader seemed to go away.
+            poll(NfcScanType.FeliCa.flags, if (number == 0) 0 else 300) { tag ->
+                if (!found.compareAndSet(false, true)) return@poll
+                // Its payment cards would answer NFC-A again, so wait until the phone is lifted.
+                if (onTagDiscovered(activity, registration, tag)) waitUntilLifted(tag, ::isCurrent)
+                handler.post(::everything)
+            }
+            handler.postDelayed({ attempt(number + 1) }, 1_500)
+        }
+        setStatus("Unsupported card type.", "Reading card...")
+        DebugLog.log("Scan", "Phone or watch: looking for a FeliCa card")
+        handler.post { attempt(0) }
+    }
+
+    private fun waitUntilLifted(tag: Tag, stillScanning: () -> Boolean) {
+        runCatching {
+            android.nfc.tech.NfcF.get(tag)?.use { card ->
+                card.connect()
+                while (stillScanning() && card.isConnected) Thread.sleep(300)
+            }
+        }
+    }
+
+    internal fun readTag(registration: Registration, technologies: Array<String>, attempt: (TransitCardDecoder) -> TransitCardSnapshot?): Boolean {
         val pin = synchronized(this) {
-            if (current !== registration || _isReading.value || !registration.type.accepts(technologies)) return
+            if (current !== registration || _isReading.value || !registration.type.accepts(technologies)) return false
             if (pendingPIN != null && registration.expired()) pendingPIN = null
-            if (pendingPIN != null && IsoDep::class.java.name !in technologies) return
+            if (pendingPIN != null && IsoDep::class.java.name !in technologies) return false
             _isReading.value = true
             _status.value = "Reading card..."
             pendingPIN.also { pendingPIN = null }
@@ -201,7 +263,7 @@ class CardBalNfcReader : ViewModel() {
                 if (synchronized(this) { current === registration }) attempt(decoder) else null
             })
             synchronized(this) {
-                if (current !== registration) return
+                if (current !== registration) return false
                 if (snapshot == null) {
                     _status.value = "Unsupported card type."
                     DebugLog.log("Scan", "Failed: Unsupported card type.")
@@ -212,12 +274,19 @@ class CardBalNfcReader : ViewModel() {
                         "${snapshot.rawTransactions.size} transactions, ${snapshot.rawTransitHistory.size} trips")
                 }
             }
+            return snapshot != null
         } finally {
             synchronized(this) { _isReading.value = false }
         }
     }
 
     internal companion object {
+        private const val FELICA_ATTEMPTS = 4
+
+        /** Phones and watches use a random four-byte identifier, which starts with 08. */
+        internal fun isPhoneWithoutTransitCard(id: ByteArray, technologies: Array<String>) =
+            id.size == 4 && id[0] == 8.toByte() && IsoDep::class.java.name in technologies
+
         // City Union / T-Union (Iso7816Decoder) are read before the local reader, whose
         // SELECTs ran first in 2.6.0 and left City Union-only cards unreadable.
         // Madrid cards are read online, after the public DESFire layouts.

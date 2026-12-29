@@ -30,6 +30,12 @@ internal class FeliCaProtocol(
         }
     }
 
+    /** Polls [systemCode], again if the card is still settling, and asks which systems the card has. */
+    fun listedSystemCodes(systemCode: String): List<String> {
+        repeat(3) { if (polling(systemCode)) return requestSystemCodes() }
+        return emptyList()
+    }
+
     fun requestSystemCodes(): List<String> {
         if (!selected) return emptyList()
         return try {
@@ -52,6 +58,9 @@ internal class FeliCaProtocol(
         val number = JapaneseCardFormats.uint(block, 12, 4, little = true)
         return number.takeIf { it in 1..999_999_999 }?.toString()?.padStart(9, '0')
     }
+
+    /** The older Shenzhen Tong purse block. Call after [readShenzhenCardNumber], which selects system 8005. */
+    fun readShenzhenBalance(): ByteArray? = readWithoutEncryption("1801", 0)
 
     fun readWithoutEncryption(serviceCodeLittleEndianHex: String, blockIndex: Int): ByteArray? {
         if (!selected || blockIndex !in 0..255) return null

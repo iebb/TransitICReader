@@ -52,6 +52,27 @@ Shenzhen Tong and Lingnan Pass records also get a place, as Trip Reader shows it
 Otherwise the place is the terminal identifier. Wuhan and Beijing terminals are
 not looked up, and no terminal is passed to T-Union, Japanese or Korean lookup.
 
+## Purses read by file ID
+
+Some cards answer by file ID but not by any name above. When no named purse was
+read, Android and the iOS/macOS external readers select the master file `3F00`
+(or, failing that, `1PAY.SYS.DDF01`), then DF `1001`, and read the standard purse:
+
+| Result | Condition |
+| --- | --- |
+| Beijing Yikatong | Master-file SFI `04` has a valid serial, issue and expiry date |
+| Shenzhen Tong | `PAY.SZT` answered earlier without a balance, or DF `1001` names itself `PAY.SZT` in FCI tag `84` |
+| Mainland Transit Card (中国内地交通卡) | Anything else whose SFI `15` has a valid number (bytes 10-19), issue date (20-23) and expiry date (24-27) |
+
+A valid balance is always required. DF `1001` is the same on many cities' cards,
+so an unidentified one keeps the neutral name and is never called Shenzhen Tong.
+Its records name no city or station. The saved AID is `1001`.
+
+This read is skipped when a Wuhan, Lingnan Pass or Suzhou application answered,
+or when T-Union, City Union, Macau Pass or Tianfu Tong selects: DF `1001` could
+be the same purse under another name. Core NFC cannot select these files, so
+built-in iPhone reads do not try it. It has not been checked on physical cards.
+
 ## Lingnan Pass
 
 Lingnan Pass (岭南通, issued by Guangzhou's 羊城通) is a separate local purse,
@@ -137,8 +158,12 @@ On a physical 互通行 (Shenzhen Tong + Octopus), the ACR122U read FeliCa
 system `8005`, service `0009`, block 0 without authentication. Bytes 12–15
 are the printed nine-digit Shenzhen Tong number as a little-endian unsigned
 integer. CardBal shows that number offline and keeps it separate from the
-Octopus number and HKD balance on system `8008`. The Shenzhen CNY balance
-remains unverified. Trip Reader 1.7.17 handles the ISO-DEP `PAY.SZT` variant.
+Octopus number and HKD balance on system `8008`.
+The CNY balance is service `0118`, block 0: a big-endian unsigned integer in
+bytes 0-3, in tenths of a yuan and stored 350 above the balance. Values outside
+1-100000 are treated as unavailable. This layout comes from nfcard-kt and has
+not been checked on a physical card. Either the number or the balance is enough
+to save the card. Trip Reader 1.7.17 handles the ISO-DEP `PAY.SZT` variant.
 
 ## Evidence and validation
 
@@ -180,6 +205,8 @@ station data.
   70-byte layout (card number, expiry, issuer), issuer card names and cities,
   record cities; Shenzhen Tong SFI `1A` expiry and `5180` + last four terminal
   bytes for station lookup.
+- nfcard-kt at `29d250a` (GPL-3; facts only, no code):
+  [DF `1001` purses, Beijing master-file details and the FeliCa Shenzhen Tong balance](https://github.com/missuo/nfcard-kt/tree/29d250a/app/src/main/kotlin/nz/owo/nfcard/nfc/reader).
 - Apple:
   [ISO 7816 discovery identifiers](https://developer.apple.com/documentation/bundleresources/information-property-list/com.apple.developer.nfc.readersession.iso7816.select-identifiers).
 

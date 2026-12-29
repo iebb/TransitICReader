@@ -78,8 +78,36 @@ Neither directory belongs in Git. The Android package consumes:
 
 The build verifies that these files exist and that no unused station exports
 are packaged. `src/main/assets` is not a second source of station data.
-Artwork and fonts are maintained under `src/main/res`; Manrope's license is
-retained under `third_party/`.
+Artwork is maintained under `src/main/res`; text uses the device's own font.
+
+## Interface
+
+The app keeps Android navigation and controls but follows the iPhone app's
+hierarchy. Colours are fixed in `ui/CardBalTheme.kt` rather than taken from the
+wallpaper. **Cards** is one animated stack: opening a card brings it to the front,
+and **Reorder Cards** sets the order by hand. A record opens on what it means;
+its raw bytes are one step further, under **Raw Data**. Deleting a record affects
+only the app, so a rescan adds it back if the card still holds it.
+
+**Cities** follows the iPhone app's rules for placing records in cities and
+provinces (`data/CityAtlas.kt`) and draws the boundaries bundled in
+`cardbal_transit.sqlite` without loading map tiles. It covers mainland China,
+Hong Kong, Japan, South Korea and Mongolia; the iPhone app's Singapore map is not
+included. Windows at least 600 dp wide use a navigation rail, and wide landscape
+windows show a card's history beside the stack.
+
+## System backup
+
+`res/xml/data_extraction_rules.xml` and `res/xml/backup_rules.xml` limit Android's
+own backup to the wallet database, imported card faces and settings. The unpacked
+station databases are left out because they exceed the 25 MB cloud backup limit.
+
+## CardBal backups
+
+Importing a CardBal backup merges a card that is already saved. Every record of both
+copies is kept, and the newer reading supplies the balance and details. The saved card
+keeps its name, look and place; the backup fills in what was never set. A record deleted
+from the wallet returns if the imported backup still has it.
 
 ## NFC scope
 
@@ -91,9 +119,19 @@ If the reader is idle, tap the card area or NFC chip to start. The selection las
 until you change it or start a fresh app session. It cannot separate two services
 that use the same radio technology or add support for an unsupported card.
 
+A Suica or PASMO in Apple Wallet can be read on Android. Open it in Wallet, authenticate,
+and hold the device still. It answers NFC-A with its payment cards first, so when a phone
+or watch (four-byte random UID starting `08`) yields no supported card under **All
+Protocols**, the reader polls FeliCa alone up to four times over about six seconds,
+switching the radio off briefly between attempts. After a read it waits until the device
+is lifted before polling everything again.
+
+A FeliCa card is first asked which systems it has, and only those are tried. If it does
+not say, or none of them can be read, every supported system is polled as before.
+
 The app implements the same card-format decoders as iPhone, including the
 additional Japanese FeliCa profiles, U-Money, City Union, CEPAS, named Calypso
-networks, Opal, HSL/Waltti and older Clipper. See the
+networks, Opal, HSL/Waltti, older Clipper and ORCA. See the
 [card capability matrix](../docs/decoding/capabilities.md). Recognition, readable balance and decoded
 history are separate capabilities; a successful application selection does not
 establish that every card version exposes all records.

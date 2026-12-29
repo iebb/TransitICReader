@@ -8,7 +8,7 @@ struct ChineseLocalDecoder: TransitCardDecoder {
     static func decode(tag: CardTag, scannedAt: Date) async throws -> TransitCardSnapshot {
         guard case .iso7816(let iso) = tag else { throw NFCTestError.unsupportedCard }
         ScanProgress.report(.balance)
-        // Beijing's OC/PBOC names are not in Info.plist; Core NFC cannot select them.
+        // Beijing's OC/PBOC names are not in Info.plist and Core NFC selects no file IDs, so those reads need an external reader.
         let kinds: [ChineseLocalProtocol.Kind] = iso.selectsUnlistedApplications ? ChineseLocalProtocol.Kind.allCases : [.shenzhen, .wuhan, .lingnan, .suzhou]
         // Which applications answered, with their status words, for Settings › Troubleshooting.
         DebugLog.shared.log("China local", "Trying " + kinds.flatMap(\.aids).map(ChineseLocalProtocol.name).joined(separator: ", ")
@@ -26,8 +26,9 @@ struct ChineseLocalDecoder: TransitCardDecoder {
         }
         // A Lingnan Pass member card (羊城通, 广佛通, …) is named like a T-Union city card.
         let issuer = result.issuer.flatMap { ChineseLocalProtocol.lingnanIssuers[$0] }
-        var fields = [ResultField(title: "Brand", value: issuer?.card ?? result.kind.family),
-                      ResultField(title: "Issuing City", value: issuer?.city ?? result.kind.city), ResultField(title: "Currency", value: "CNY")]
+        var fields = [ResultField(title: "Brand", value: issuer?.card ?? result.kind.family)]
+        if let city = issuer?.city ?? result.kind.city { fields.append(ResultField(title: "Issuing City", value: city)) }
+        fields.append(ResultField(title: "Currency", value: "CNY"))
         if let serial = result.serial { fields.append(ResultField(title: "Card Number", value: serial)) }
         if let date = result.issueDate { fields.append(ResultField(title: "Issue Date", value: date)) }
         if let date = result.expiryDate { fields.append(ResultField(title: "Expiry Date", value: date)) }

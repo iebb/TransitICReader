@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -54,8 +55,12 @@ object DisplaySettings {
     }
 
     fun formatDateTime(instant: Instant, issuerTimeZone: String?, locale: Locale = Locale.getDefault()): String {
-        val zone = issuerTimeZone?.takeIf { usesIssuerTimeZone }?.let { runCatching { ZoneId.of(it) }.getOrNull() }
-            ?: ZoneId.systemDefault()
+        val issuer = issuerTimeZone?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+        // Many cards store only a day, decoded as midnight there. It has no time to show or convert.
+        if (issuer != null && instant.toJavaInstant().atZone(issuer).toLocalTime() == LocalTime.MIDNIGHT) {
+            return DateTimeFormatter.ofPattern(dateFormat, locale).withZone(issuer).format(instant.toJavaInstant())
+        }
+        val zone = issuer?.takeIf { usesIssuerTimeZone } ?: ZoneId.systemDefault()
         val separator = if ('/' in dateFormat || '-' in dateFormat) " " else ", "
         return DateTimeFormatter.ofPattern("$dateFormat${separator}HH:mm", locale).withZone(zone).format(instant.toJavaInstant())
     }

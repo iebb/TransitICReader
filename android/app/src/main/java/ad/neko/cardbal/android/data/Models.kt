@@ -326,6 +326,7 @@ data class SavedCardRecord(
                 ChineseLocalProtocol.Kind.Wuhan -> "武汉通"
                 ChineseLocalProtocol.Kind.Beijing -> "北京市政交通一卡通"
                 ChineseLocalProtocol.Kind.Suzhou -> "苏州市民卡"
+                ChineseLocalProtocol.Kind.Unnamed -> null
                 ChineseLocalProtocol.Kind.Lingnan -> {
                     val brand = fields.firstOrNull { it.title == "Brand" }?.value
                     listOfNotNull(brand, region).firstOrNull { candidate ->

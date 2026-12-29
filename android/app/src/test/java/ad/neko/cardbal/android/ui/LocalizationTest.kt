@@ -11,11 +11,11 @@ class LocalizationTest {
         val entries = mapOf(
             "Import failed: %@" to "导入失败：%@",
             "This file is not a Trip Reader backup." to "此文件不是读卡识途备份。",
-            "Imported %lld cards (%lld replaced)" to "已导入 %1\$lld 张卡片（替换 %2\$lld 张）",
+            "Imported %lld cards (%lld merged)" to "已导入 %1\$lld 张卡片（合并 %2\$lld 张）",
             "Balance" to "余额",
         )
         assertEquals("导入失败：此文件不是读卡识途备份。", translate("Import failed: This file is not a Trip Reader backup.", entries))
-        assertEquals("已导入 2 张卡片（替换 1 张）", translate("Imported 2 cards (1 replaced)", entries))
+        assertEquals("已导入 2 张卡片（合并 1 张）", translate("Imported 2 cards (1 merged)", entries))
         assertEquals("余额 (IDR)", translate("Balance (IDR)", entries))
     }
 

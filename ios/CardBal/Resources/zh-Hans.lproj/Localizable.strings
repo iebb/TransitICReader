@@ -674,8 +674,8 @@
 "IDm" = "IDm";
 "Import" = "导入";
 "Import failed: %@" = "导入失败：%@";
-"Imported %lld cards (%lld replaced)" = "已导入 %lld 张卡片（替换 %lld 张）";
-"Imported %lld cards (%lld replaced)." = "已导入 %lld 张卡片（替换 %lld 张）。";
+"Imported %lld cards (%lld merged)" = "已导入 %lld 张卡片（合并 %lld 张）";
+"Imported %lld cards (%lld merged)." = "已导入 %lld 张卡片（合并 %lld 张）。";
 "Imported faces" = "已导入卡面";
 "Importing..." = "正在导入…";
 "Initial Selected AID" = "初始选中的 AID";
@@ -990,6 +990,7 @@
 "Octopus + %@" = "八达通 + %@";
 "Lingnan Pass" = "岭南通";
 "Suzhou Citizen Card" = "苏州市民卡";
+"Mainland Transit Card" = "中国内地交通卡";
 "Read with wallet PIN" = "使用钱包密码读取";
 "Wallet PIN" = "钱包密码";
 "Wallet PIN required" = "需要钱包密码";
@@ -1216,3 +1217,10 @@
 "Subway" = "地铁";
 "Ticket Machine" = "售票机";
 "Second Card Number" = "第二卡号";
+"Move Up" = "上移";
+"Move Down" = "下移";
+"Delete Record" = "删除记录";
+"Delete Record?" = "要删除这条记录吗？";
+"This removes the record from the app only. If it is still on the card, scanning the card again adds it back." = "仅从 App 中移除。如果卡片上仍保留这条记录，再次扫描卡片后会重新添加。";
+"Device Backup" = "设备备份";
+"When device backup is on in Android Settings, it includes your cards, imported card faces and settings." = "在 Android 设置中开启设备备份后，会包含你的卡片、导入的卡面和设置。";

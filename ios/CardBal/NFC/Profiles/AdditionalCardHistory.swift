@@ -2,7 +2,7 @@ import Foundation
 
 /// Routes each public on-card envelope to its own codec before generic ISO/FeliCa decoding.
 enum AdditionalCardHistory {
-    static let families: Set<String> = ["ez-link", "ezlink", "ez-link (cepas)", "nets flashpay", "concession", "cepas", "opal", "hsl", "waltti", "clipper", "calypso", "lignes d'azur card", "navigo", "opus", "mobib", "rav-kav", "lisboa viva"]
+    static let families: Set<String> = ["ez-link", "ezlink", "ez-link (cepas)", "nets flashpay", "concession", "cepas", "opal", "hsl", "waltti", "clipper", "orca", "calypso", "lignes d'azur card", "navigo", "opus", "mobib", "rav-kav", "lisboa viva"]
     static func handles(_ family: String) -> Bool { families.contains(family.lowercased()) }
     static func merge(_ records: [String]) -> [String] {
         var seen = Set<String>()
@@ -37,8 +37,8 @@ enum AdditionalCardHistory {
                                balance: nil, currency: "SGD", zone: "Asia/Singapore", label: history.kind == .creation ? String(localized: "Card Activation") : history.type, category: category,
                                terminal: nil, location: history.userData, singaporeRoute: history.kind == .train ? SingaporeTransitCatalog.shared.route(userData: history.userData) : nil)
         }
-        if ["opal", "hsl", "waltti", "clipper"].contains(normalized) {
-            let canonical = ["opal": "Opal", "hsl": "HSL", "waltti": "Waltti", "clipper": "Clipper"][normalized]!
+        if ["opal", "hsl", "waltti", "clipper", "orca"].contains(normalized) {
+            let canonical = ["opal": "Opal", "hsl": "HSL", "waltti": "Waltti", "clipper": "Clipper", "orca": "ORCA"][normalized]!
             guard let history = StoredValueProtocol.parseHistories(context.isEmpty ? [raw] : merge(context), expectedFamily: canonical).first(where: { $0.rawEnvelope == raw }) else { return nil }
             let category: TransactionCategory = history.kind == "reload" ? .topUp
                 : history.label == "Tap on" ? .tapOn : history.label == "Tap off" ? .tapOff : .train

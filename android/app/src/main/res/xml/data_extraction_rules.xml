@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later. Only the wallet, imported card faces and settings are kept. The
+     unpacked station databases alone exceed the 25 MB cloud backup limit, which makes Android
+     drop the whole backup, and the app can rebuild or download everything else. The two
+     excluded files hold random IDs that belong to one installation. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="database" path="cards.sqlite" />
+        <include domain="database" path="cards.sqlite-wal" />
+        <include domain="file" path="CardFaces" />
+        <include domain="sharedpref" path="." />
+        <exclude domain="sharedpref" path="station_reports.xml" />
+        <exclude domain="sharedpref" path="air_crash_reports.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="database" path="cards.sqlite" />
+        <include domain="database" path="cards.sqlite-wal" />
+        <include domain="file" path="CardFaces" />
+        <include domain="sharedpref" path="." />
+        <exclude domain="sharedpref" path="station_reports.xml" />
+        <exclude domain="sharedpref" path="air_crash_reports.xml" />
+    </device-transfer>
+</data-extraction-rules>

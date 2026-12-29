@@ -281,6 +281,26 @@ extension SavedCardRecord {
         return [TransitApplication(snapshot: snapshot)]
     }
 
+    /// The applications to merge with `others`. A card saved before applications
+    /// were kept gets one built from its flat history, so its records are not lost.
+    func applicationSnapshots(beside others: [TransitApplication]) -> [TransitApplication] {
+        let own = applicationSnapshots
+        guard own.isEmpty, !others.isEmpty else { return own }
+        let match = others.count == 1 && others[0].technology == technology ? others[0] : nil
+        let snapshot = TransitCardSnapshot(technology: technology, cardFamily: match?.cardFamily ?? cardFamily,
+            identifierLabel: identifierLabel, identifierValue: identifierValue,
+            rawIdentifierValue: rawIdentifierValue, pmm: pmm, systemCode: match?.systemCode ?? systemCode,
+            selectedAID: match?.selectedAID ?? selectedAID, balanceText: balanceText, balanceDetail: balanceDetail,
+            realSerialNumber: realSerialNumber, region: region,
+            resultFields: resultFields.map { ResultField(title: $0.title, value: $0.value) }, rawSections: [],
+            rawTransactions: rawTransactions, rawTransitHistory: rawTransitHistory, scannedAt: scannedAt)
+        var application = TransitApplication(snapshot: snapshot)
+        // The flat history has no file numbers, so the same record could otherwise be kept twice.
+        let saved = Set(others.flatMap(\.records).map { "\($0.kind.rawValue):\($0.hex.uppercased())" })
+        application.records.removeAll { saved.contains("\($0.kind.rawValue):\($0.hex.uppercased())") }
+        return [application]
+    }
+
     var identityAliases: Set<String> {
         Set(applicationSnapshots.flatMap(\.identityAliases)).union([id]).union(mergedIdentifiers ?? [])
     }

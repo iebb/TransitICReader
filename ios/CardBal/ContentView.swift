@@ -1382,7 +1382,7 @@ struct SettingsView: View {
                 do {
                     let data = try Data(contentsOf: url)
                     let importResult = try store.importBackup(data)
-                    backupMessage = "Imported \(importResult.imported) cards (\(importResult.replaced) replaced)."
+                    backupMessage = "Imported \(importResult.imported) cards (\(importResult.merged) merged)."
                 } catch {
                     backupMessage = "Import failed: \(error.localizedDescription)"
                 }

@@ -49,10 +49,8 @@ See also [station data](../data/station-assets.md),
 [Trip Reader provenance](../data/tripreader.md) and
 [UB Smart Bus data](../data/ub-smart-bus.md).
 
-## Fonts and artwork
+## Artwork
 
-The Android app's Manrope font is licensed under the
-[SIL Open Font License 1.1](../../android/third_party/Manrope-OFL.txt).
 Card artwork, names and logos belong to their issuers and are not covered
 by the BSD licence. Artwork references and preparation details are in
 the [card-face guide](../design/card-faces.md),

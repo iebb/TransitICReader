@@ -162,7 +162,7 @@ class CardWalletStore: ObservableObject {
         if let index = cards.firstIndex(where: { $0.id == id }) ?? cards.firstIndex(where: {
             !$0.identityAliases.isDisjoint(with: snapshot.identityAliases)
         }) {
-            let previousApplications = cards[index].applicationSnapshots
+            let previousApplications = cards[index].applicationSnapshots(beside: snapshot.applicationSnapshots)
             cards[index].balanceText = snapshot.balanceText
             cards[index].balanceDetail = snapshot.balanceDetail
             cards[index].resultFields = fields
@@ -239,12 +239,9 @@ class CardWalletStore: ObservableObject {
             let sourcePriority: Int
             let sourceIndex: Int
 
-            var dedupeKey: String {
-                if let recordNumber = transaction?.recordNumber {
-                    return "record:\(recordNumber)"
-                }
-                return "raw:\(raw)"
-            }
+            // A record number is not an identity: some cards number records by
+            // their place on the card, and gate records carry the gate's number.
+            var dedupeKey: String { raw.uppercased() }
         }
 
         let mergedCandidates =
@@ -1098,8 +1095,9 @@ class CardWalletStore: ObservableObject {
         if merged.balanceText == nil { merged.balanceText = other.balanceText }
         if merged.balanceDetail == nil { merged.balanceDetail = other.balanceDetail }
         if !local.applicationSnapshots.isEmpty || !incoming.applicationSnapshots.isEmpty {
-            merged.applyApplications(TransitApplication.merge(existing: local.applicationSnapshots,
-                                                               incoming: incoming.applicationSnapshots))
+            merged.applyApplications(TransitApplication.merge(
+                existing: local.applicationSnapshots(beside: incoming.applicationSnapshots),
+                incoming: incoming.applicationSnapshots(beside: local.applicationSnapshots)))
         }
         return merged
     }
@@ -1134,15 +1132,41 @@ class CardWalletStore: ObservableObject {
         }
     }
 
+    /// Add a backup's copy of a saved card. Every record of both is kept, and the
+    /// newer reading supplies the balance and details. The saved card keeps its
+    /// ID, place, name and look; the backup fills in only what was never set.
+    private func mergedBackupCard(local: SavedCardRecord, backup: SavedCardRecord) -> SavedCardRecord {
+        let backupIsNewer = backup.scannedAt > local.scannedAt
+        var base = backupIsNewer ? backup : local
+        base.id = local.id
+        base.order = local.order
+        base.isPinned = local.isPinned ?? backup.isPinned
+        base.customTitle = local.customTitle ?? backup.customTitle
+        base.customDisplaySerialNumber = local.customDisplaySerialNumber ?? backup.customDisplaySerialNumber
+        base.copyLook(from: local.hasDefaultLook ? backup : local)
+        base.mergedIdentifiers = (base.mergedIdentifiers ?? []) + [backup.id]
+        // The printed 17-character number is entered by hand; a scan reads only the chip's own.
+        if let printed = [base.realSerialNumber, local.realSerialNumber, backup.realSerialNumber]
+            .compactMap({ $0 }).first(where: { $0.count == 17 }) {
+            base.realSerialNumber = printed
+        }
+        return mergedCard(local: base, incoming: backupIsNewer ? local : backup, keepsLocal: true)
+    }
+
+    /// Add a CardBal backup to the wallet. A card already saved is merged, never replaced.
     @discardableResult
     func importBackup(_ data: Data) throws -> CardBackupImportResult {
         let backup = try CardBackupData.decoder.decode(CardBackupData.self, from: data)
-        var byID = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
-        var replaced = 0
+        var merged = 0
 
         for card in backup.cards {
-            if byID[card.id] != nil { replaced += 1 }
-            byID[card.id] = card
+            if let index = cards.firstIndex(where: { $0.id == card.id })
+                ?? cards.firstIndex(where: { !$0.identityAliases.isDisjoint(with: card.identityAliases) }) {
+                cards[index] = mergedBackupCard(local: cards[index], backup: card)
+                merged += 1
+            } else {
+                cards.append(card)
+            }
             // A user-selected file import explicitly restores this card.
             for alias in card.identityAliases { deletedCards.removeValue(forKey: alias) }
         }
@@ -1150,11 +1174,15 @@ class CardWalletStore: ObservableObject {
         if !backup.faceAssets.isEmpty {
             try ensureCardFaceDirectoryExists()
             for (fileName, imageData) in backup.faceAssets {
-                try imageData.write(to: cardFaceFileURL(fileName: fileName), options: [.atomic])
+                let file = cardFaceFileURL(fileName: fileName)
+                // A saved card may be using the photo of this name.
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    try imageData.write(to: file, options: [.atomic])
+                }
             }
         }
 
-        cards = byID.values.sorted {
+        cards.sort {
             if $0.order != $1.order { return $0.order < $1.order }
             return $0.scannedAt > $1.scannedAt
         }
@@ -1163,7 +1191,7 @@ class CardWalletStore: ObservableObject {
         guard save() else {
             throw CocoaError(.fileWriteUnknown)
         }
-        return CardBackupImportResult(imported: backup.cards.count, replaced: replaced)
+        return CardBackupImportResult(imported: backup.cards.count, merged: merged)
     }
 
     /// Merge cards decoded from another app's backup. A matching card keeps its
@@ -1171,14 +1199,14 @@ class CardWalletStore: ObservableObject {
     /// an older backup adds history without rolling back a balance.
     @discardableResult
     func importSnapshots(_ snapshots: [TransitCardSnapshot]) throws -> CardBackupImportResult {
-        var replaced = 0
+        var merged = 0
         for snapshot in snapshots {
             let incoming = SavedCardRecord(snapshot: snapshot)
             // A user-selected file import explicitly restores this card.
             for alias in incoming.identityAliases { deletedCards.removeValue(forKey: alias) }
             if let index = cards.firstIndex(where: { !$0.identityAliases.isDisjoint(with: incoming.identityAliases) }) {
                 cards[index] = mergedCard(local: cards[index], incoming: incoming, keepsLocal: true)
-                replaced += 1
+                merged += 1
             } else {
                 cards.insert(incoming, at: 0)
                 autoApplyPresetIfMatching(id: incoming.id)
@@ -1189,7 +1217,7 @@ class CardWalletStore: ObservableObject {
         guard save() else {
             throw CocoaError(.fileWriteUnknown)
         }
-        return CardBackupImportResult(imported: snapshots.count, replaced: replaced)
+        return CardBackupImportResult(imported: snapshots.count, merged: merged)
     }
 
     func exportBackup() -> Data? {
@@ -1496,5 +1524,6 @@ struct CardBackupData: Codable {
 
 struct CardBackupImportResult {
     let imported: Int
-    let replaced: Int
+    /// Cards already in the wallet, which took in the imported history.
+    let merged: Int
 }

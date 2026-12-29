@@ -82,7 +82,7 @@ internal fun mergeCardHistory(family: String, existing: List<String>, incoming: 
         return AdditionalCardHistory.merge((incoming + existing).map(ClipperDecoder::canonicalHistoryRecord))
     }
     if (AdditionalCardHistory.handles(family)) return AdditionalCardHistory.merge(incoming + existing)
-    return (incoming + existing).distinct()
+    return (incoming + existing).distinctBy(String::uppercase)
 }
 
 /** Decode the persisted envelope, so rescans/backup imports retain each trip's original timestamp. */

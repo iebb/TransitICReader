@@ -705,8 +705,8 @@ private struct KSX6924CardProfile {
                 sfiParsers: [14: NAMANEDecoder.parseNAMANELog],
                 parseBalance: ksx6924BalanceParser) 
         }
-        // if normalized.hasPrefix("D410000030") { return KSX6924CardProfile(displayName: "MOIBA", aid: normalized, targetSFIs: [4], sfiParsers: [4: KSX6924Decoder.parseSingleTransaction], parseBalance: ksx6924BalanceParser) }
-        // if normalized.hasPrefix("D410650990") { return KSX6924CardProfile(displayName: "K-Cash", aid: normalized, targetSFIs: [4], sfiParsers: [4: KSX6924Decoder.parseSingleTransaction], parseBalance: ksx6924BalanceParser) }
+        if normalized.hasPrefix("D410000030") { return KSX6924CardProfile(displayName: "MOIBA", aid: normalized, targetSFIs: [4], sfiParsers: [4: KSX6924Decoder.parseSingleTransaction], parseBalance: ksx6924BalanceParser) }
+        if normalized.hasPrefix("D410650990") { return KSX6924CardProfile(displayName: "K-Cash", aid: normalized, targetSFIs: [4], sfiParsers: [4: KSX6924Decoder.parseSingleTransaction], parseBalance: ksx6924BalanceParser) }
         return KSX6924CardProfile(displayName: "KS X 6924", aid: normalized, targetSFIs: [4], 
             sfiParsers: [4: KSX6924Decoder.parseSingleTransaction],
             parseBalance: ksx6924BalanceParser)

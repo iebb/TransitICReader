@@ -100,7 +100,7 @@ internal object StoredValueProtocol {
     private val formats = listOf(
         Format(1, 0x534531, "Opal", "AUD"), Format(3, 0xef2014, "HSL", "EUR"),
         Format(2, 0xef2011, "HSL", "EUR"), Format(4, 0xab1000, "Waltti", "EUR"),
-        Format(5, 0xf21190, "Clipper", "USD"),
+        Format(5, 0xf21190, "Clipper", "USD"), Format(6, 0xf21030, "ORCA", "USD"),
     )
 
     fun readFirst(mode: DesfireReadSession.WireMode, exchange: (ByteArray) -> ByteArray): Snapshot? {
@@ -110,12 +110,21 @@ internal object StoredValueProtocol {
             catch (error: DesfireReadException) { if (error.status != null) continue else throw error }
             val files = mutableMapOf<Int, ByteArray>()
             val records = mutableMapOf<Int, Int>()
-            val wanted = when (format.tag) { 1 -> listOf(7); 5 -> listOf(2, 8, 14, 4); else -> listOf(2, 8, 4, 1, 3) }
+            val wanted = when (format.tag) { 1 -> listOf(7); 5 -> listOf(2, 8, 14, 4); 6 -> listOf(4, 2, 3); else -> listOf(2, 8, 4, 1, 3) }
             for (file in wanted) {
                 try {
                     val read = session.readFile(file)
                     files[file] = read.data
                     read.recordSize?.let { records[file] = it }
+                } catch (error: DesfireReadException) {
+                    if (error.status == null && !error.optionalFile) throw error
+                }
+            }
+            // The number of an ORCA card is in a separate application.
+            if (format.tag == 6 && files.isNotEmpty()) {
+                try {
+                    session.selectApplication(0xffffff)
+                    files[15] = session.readFile(15).data
                 } catch (error: DesfireReadException) {
                     if (error.status == null && !error.optionalFile) throw error
                 }
@@ -149,6 +158,15 @@ internal object StoredValueProtocol {
                     for (offset in data.indices step 32) raw.add(envelope(tag, kind, offset / 32, data.copyOfRange(offset, offset + 32)))
                 }
                 metadata["scope"] = "Older DESFire generation; newer Clipper generations are not decoded"
+            }
+            6 -> {
+                files[4]?.takeIf { it.size >= 43 }?.let { balance = Bits(it).unsigned(41 * 8, 16) }
+                files[15]?.takeIf { it.size >= 8 }?.let { serial = Bits(it).unsigned(4 * 8, 32)?.toString() }
+                for ((file, kind) in listOf(2 to 3, 3 to 2)) {
+                    val data = files[file]?.takeIf { it.size % 48 == 0 } ?: continue
+                    for (offset in data.indices step 48) raw.add(envelope(tag, kind, offset / 48, data.copyOfRange(offset, offset + 48)))
+                }
+                metadata["scope"] = "Original DESFire ORCA card"
             }
             else -> {
                 files[2]?.let { balance = Bits(it).unsigned(0, 20); raw.add(envelope(tag, 2, 0, it)) }
@@ -220,6 +238,16 @@ internal object StoredValueProtocol {
                     route = bits.unsigned(224, 16)?.toString()
                     location += " · ${bits.unsigned(160, 16)} → ${bits.unsigned(176, 16)}"
                 }
+            }
+            item.tag == 6 -> {
+                if (item.data.size != 48 || item.kind !in 2..3) return null
+                zone = "America/Los_Angeles"
+                date = bits.unsigned(28, 32)?.takeIf { it != 0L } ?: return null
+                val value = bits.unsigned(120, 15) ?: return null
+                if (item.kind == 2) { amount = value; kind = "reload"; label = "Reload" }
+                // Tapping off returns the unused part of the fare.
+                else if (bits.unsigned(17 * 8, 8) == 7L) { amount = value; label = "Tap off" }
+                else amount = -value
             }
             item.kind == 2 -> {
                 val day = bits.unsigned(20, 14) ?: return null
