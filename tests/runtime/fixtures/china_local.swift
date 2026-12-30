@@ -56,11 +56,51 @@
     locked.binaryFiles = [:]
     do { _ = try await ChineseLocalDecoder.decode(tag: .iso7816(locked), scannedAt: Date()); preconditionFailure("Accepted Suzhou selection alone") }
     catch NFCTestError.unsupportedCard { }
+    let suite = "SuzhouTests." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var attempts: [String] = []
+    func scanSuzhou(_ status: UInt16?, card: Data = info, manual: String? = nil) async -> ChineseLocalProtocol.Result? {
+        var verified = false
+        let access = manual.flatMap { ChineseLocalProtocol.SuzhouPIN(cardInfo: card, pin: $0) }
+        return await ChineseLocalProtocol.read(kinds: [.suzhou], suzhouPIN: access, pinDefaults: defaults) { command in
+            switch command[1] {
+            case 0xA4: verified = false; return (Data(), 0x90, 0)
+            case 0xB0: return (card, 0x90, 0)
+            case 0x5C: return verified ? (Data(count: 4), 0x90, 0) : (Data(), 0x69, 0x82)
+            case 0x20:
+                attempts.append(command.hexString)
+                guard let status else { throw NFCTestError.unsupportedCard }
+                verified = status == 0x9000
+                return (Data(), UInt8(status >> 8), UInt8(truncatingIfNeeded: status))
+            case 0xB2 where verified && command[2] == 1: return (suzhouFare, 0x90, 0)
+            default: return (Data(), 0x6A, 0x83)
+            }
+        }
+    }
+    for _ in 0..<2 {
+        let automatic = await scanSuzhou(0x9000)
+        check(automatic?.balanceMinor == 0 && automatic?.records.count == 1, "Automatic Suzhou read")
+    }
+    let rejected = await scanSuzhou(0x63C2)
+    let suppressed = await scanSuzhou(0x9000)
+    check(rejected?.balanceAccess == "Wallet PIN verification failed" && suppressed?.balanceAccess == "Wallet PIN required", "Default retry suppressed")
+    check(attempts == Array(repeating: "0020000003123456", count: 3), "One default VERIFY per eligible scan")
+    let manual = await scanSuzhou(0x9000, manual: "017284")
+    _ = await scanSuzhou(0x9000)
+    check(manual?.balanceMinor == 0 && attempts.count == 4 && attempts.last == "0020000003017284", "Manual override remains manual")
+    var other = info
+    other[19] = 0x68
+    _ = await scanSuzhou(nil, card: other)
+    _ = await scanSuzhou(0x9000, card: other)
+    other[19] = 0xFA
+    _ = await scanSuzhou(0x9000, card: other)
+    check(attempts.count == 5, "No retry after lost response or on invalid serial")
     for (status, sameCard) in [(UInt16(0x9000), true), (0x63C2, true), (0x6983, true), (0x6C03, true), (0x9000, false)] {
         var attempts = 0
         var authenticated = false
         let access = ChineseLocalProtocol.SuzhouPIN(cardInfo: sameCard ? info : Data(repeating: 2, count: 30), pin: "017284")!
-        let purse = await ChineseLocalProtocol.read(kinds: [.suzhou], suzhouPIN: access) { command in
+        let purse = await ChineseLocalProtocol.read(kinds: [.suzhou], suzhouPIN: access, pinDefaults: defaults) { command in
             switch command[1] {
             case 0xA4: authenticated = false; return (Data(), 0x90, 0)
             case 0xB0: return (info, 0x90, 0)

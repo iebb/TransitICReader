@@ -1,8 +1,11 @@
+import CryptoKit
 import Foundation
 
 /// Independent implementation of public PBOC wire facts; see docs/decoding/china-local.md.
 enum ChineseLocalProtocol {
     struct SuzhouPIN {
+        static let defaultDigits = Data([0x12, 0x34, 0x56])
+        private static let lock = NSLock()
         let cardInfo: Data
         let digits: Data
 
@@ -10,6 +13,14 @@ enum ChineseLocalProtocol {
             guard cardInfo.count == 30, pin.utf8.count == 6, pin.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
             self.cardInfo = cardInfo
             self.digits = ChineseLocalProtocol.unhex(pin)
+        }
+
+        static func reserve(key: String, automatic: Bool, defaults: UserDefaults) -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            if automatic, let status = defaults.string(forKey: key) { return status }
+            defaults.set("Wallet PIN required", forKey: key)
+            return nil
         }
     }
     @TaskLocal static var suzhouPIN: SuzhouPIN?
@@ -93,9 +104,16 @@ enum ChineseLocalProtocol {
         guard bytes.allSatisfy({ (0x20..<0x7F).contains($0) }) else { return aid }
         return String(decoding: bytes, as: UTF8.self) + " (" + aid + ")"
     }
-    /// Core NFC can select only the Info.plist AIDs, so built-in reads pass [.shenzhen, .wuhan, .lingnan].
+    private static func suzhouSerial(_ info: Data?) -> String? {
+        guard let info, info.count == 30 else { return nil }
+        let number = info.subdata(in: 10..<20)
+        guard validSerial(number), number.allSatisfy({ $0 >> 4 < 10 && $0 & 15 < 10 }) else { return nil }
+        return hex(number)
+    }
+
     /// `log` receives the applications tried and their status words (never card data).
     static func read(kinds: [Kind] = Kind.allCases, log: ((String) -> Void)? = nil, suzhouPIN: SuzhouPIN? = nil,
+                     pinDefaults: UserDefaults = .standard,
                      exchange: (Data) async throws -> (Data, UInt8, UInt8)) async -> Result? {
         var lastStatus: UInt16?
         var status: String { lastStatus.map { String(format: "SW %04X", $0) } ?? "no reply" }
@@ -151,14 +169,21 @@ enum ChineseLocalProtocol {
                 var balanceAccess: String?
                 if kind == .suzhou, lastStatus == 0x6982 {
                     balanceAccess = "Wallet PIN required"
-                    if let suzhouPIN, suzhouInfo == suzhouPIN.cardInfo {
-                        let verification = try? await exchange(Data([0, 0x20, 0, 0, 3]) + suzhouPIN.digits)
-                        switch (verification?.1, verification?.2) {
-                        case (0x90, 0):
-                            balanceAccess = nil
-                            balance = await command(balanceCommand)
-                        case (0x69, 0x83), (0x63, 0xC0): balanceAccess = "Wallet PIN blocked"
-                        default: balanceAccess = "Wallet PIN verification failed"
+                    if let serial = suzhouSerial(suzhouInfo), suzhouPIN == nil || suzhouInfo == suzhouPIN?.cardInfo {
+                        let key = "suzhou.pin." + hex(Data(SHA256.hash(data: Data(serial.utf8))))
+                        balanceAccess = SuzhouPIN.reserve(key: key, automatic: suzhouPIN == nil, defaults: pinDefaults)
+                        if balanceAccess == nil {
+                            let digits = suzhouPIN?.digits ?? SuzhouPIN.defaultDigits
+                            let verification = try? await exchange(Data([0, 0x20, 0, 0, 3]) + digits)
+                            switch (verification?.1, verification?.2) {
+                            case (0x90, 0):
+                                if digits == SuzhouPIN.defaultDigits { pinDefaults.removeObject(forKey: key) }
+                                balance = await command(balanceCommand)
+                            case (0x69, 0x83), (0x63, 0xC0):
+                                balanceAccess = "Wallet PIN blocked"
+                                pinDefaults.set(balanceAccess, forKey: key)
+                            default: balanceAccess = "Wallet PIN verification failed"
+                            }
                         }
                     }
                 }
@@ -250,11 +275,7 @@ enum ChineseLocalProtocol {
         }
         var serial: String?
         switch kind {
-        case .suzhou:
-            if let info, info.count == 30 {
-                let number = info.subdata(in: 10..<20)
-                if validSerial(number), number.allSatisfy({ $0 >> 4 < 10 && $0 & 15 < 10 }) { serial = hex(number) }
-            }
+        case .suzhou: serial = suzhouSerial(info)
         case .shenzhen:
             if let info, info.count >= 20 {
                 let bytes = info.subdata(in: 16..<20)

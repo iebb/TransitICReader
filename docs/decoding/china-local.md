@@ -24,8 +24,9 @@ The reader first tries SFI addressing, then paths `1001/00xx` and `00xx`.
 Beijing and Wuhan metadata can fall back to the master file. Beijing also tries
 the `1001` purse DF when balance is unavailable in the named application.
 History can fall back to the `0018` file path. Response handling follows bounded
-`6Cxx` length correction and `61xx` GET RESPONSE continuations. Ordinary scans
-use SELECT, READ BINARY, READ RECORD, GET BALANCE and GET RESPONSE.
+`6Cxx` length correction and `61xx` GET RESPONSE continuations. Scans use
+SELECT, READ BINARY, READ RECORD, GET BALANCE and GET RESPONSE. Only the
+protected Suzhou purse uses VERIFY, which never goes through length correction.
 
 Each 23-byte ledger record preserves its original application, SFI and slot:
 
@@ -144,12 +145,20 @@ remains unverified. Trip Reader 1.7.17 handles the ISO-DEP `PAY.SZT` variant.
 
 A physical single-logo Suzhou Citizen Card on an ACR122U accepted
 `SUXIN.DDF01` and returned its 30-byte information file. Both balance variants
-and the first SFI `18` record returned `6982`. CardBal reads public information
-on an ordinary scan. **Read with wallet PIN** requests a fresh scan of the
-same card. When `SUXIN.DDF01` selects, its public information file matches the previous scan, and GET BALANCE returns
-`6982`, CardBal submits the entered six digits as three BCD bytes to VERIFY.
-It sends VERIFY once. A successful reply allows it to read the balance and
-ledger in the same selection. The app does not save or log the PIN.
+and the first SFI `18` record returned `6982` before verification. The card
+accepted the default wallet PIN. The Swift reader then read a zero balance
+and an empty first record in the same selection.
+
+When GET BALANCE returns `6982` and the information file contains a valid
+BCD card number, CardBal tries the default wallet PIN once as three BCD bytes.
+A wrong PIN can consume an attempt. Before VERIFY, the app stores a local
+retry flag keyed by a hash of the card number. A failed or interrupted attempt
+disables automatic verification for that card in this installation.
+**Read with wallet PIN** lets the user enter a PIN for a fresh scan. The
+entire information file must match the previous scan. Only successful
+verification with the default PIN clears the flag. CardBal does not save or
+log user-entered PINs.
+
 The Suzhou information and ledger offsets follow
 [TU-Reader's Suzhou format description](https://github.com/HaoTian22/TU-Reader/blob/323371b3ee51dcae929629e848251a054ebe039c/TECHNICAL.md).
 

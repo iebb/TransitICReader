@@ -139,6 +139,30 @@ class NfcScanTypeTest {
         assertEquals(decoders.size, attempts(initial, a).size)
     }
 
+    @Test fun automaticSuzhouVerificationStopsOnPauseAndWorksOnLaterTaps() {
+        val registration = reader.register()!!
+        var checks = 0
+        repeat(3) { tap ->
+            reader.readTag(registration, a) { decoder ->
+                if (decoder !is ChineseLocalDecoder) return@readTag null
+                var verified = false
+                decoder.readConnected("01020304", success.scannedAt) { command ->
+                    when (command.hexString()) {
+                        "00A404000B535558494E2E444446303100" -> "9000".hexToBytes()
+                        "00B0950000" -> ByteArray(30) { 1 } + "9000".hexToBytes()
+                        "805C000104" -> {
+                            if (tap == 2) reader.pause()
+                            (if (verified) "000000009000" else "6982").hexToBytes()
+                        }
+                        "0020000003123456" -> { checks++; verified = true; "9000".hexToBytes() }
+                        else -> "6A82".hexToBytes()
+                    }
+                }
+            }
+            assertEquals(minOf(tap + 1, 2), checks)
+        }
+    }
+
     @Test fun interruptedOneShotNeverVerifiesOrReplaysAndAnUninterruptedControlVerifiesOnce() {
         for (interruption in listOf("pause", "unavailable", "expired", "none")) {
             val session = CardBalNfcReader()

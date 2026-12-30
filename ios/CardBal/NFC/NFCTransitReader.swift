@@ -543,7 +543,9 @@ extension NFCTransitReader: NFCTagReaderSessionDelegate {
                 // A card with a local application beside City Union / T-Union keeps both views.
                 if phase == .regular, let primary = snapshot {
                     snapshot = await ScanProgress.$current.withValue(progress) {
-                        await ChineseLocalDecoder.addingLocalApplication(to: primary, tag: cardTag)
+                        await ChineseLocalProtocol.$suzhouPIN.withValue(suzhouPIN) {
+                            await ChineseLocalDecoder.addingLocalApplication(to: primary, tag: cardTag)
+                        }
                     }
                 }
                     guard self.session === session else { return }

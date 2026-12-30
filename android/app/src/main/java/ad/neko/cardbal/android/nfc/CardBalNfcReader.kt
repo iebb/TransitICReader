@@ -26,10 +26,12 @@ class CardBalNfcReader : ViewModel() {
     private var octopusStore: OctopusMetadataStore? = null
     private var generalPreferences: SharedPreferences? = null
     private var madridPreferences: SharedPreferences? = null
-    private val decoders: List<TransitCardDecoder>
-        get() = orderedDecoders(clipperLookup, octopusStore,
+    private val suzhouAttempts by lazy { ChineseLocalProtocol.SuzhouPINAttempts(generalPreferences) }
+    private fun decoders(registration: Registration) =
+        orderedDecoders(clipperLookup, octopusStore,
             developerMode = generalPreferences?.getBoolean(DeveloperModePreferences.ENABLED_KEY, false) == true,
-            madridPreferences = madridPreferences)
+            madridPreferences = madridPreferences, suzhouAttempts = suzhouAttempts,
+            beginLocalCommand = { synchronized(this) { current === registration } })
     private val _latestSnapshot = MutableStateFlow<TransitCardSnapshot?>(null)
     private val _status = MutableStateFlow("Ready to scan.")
     private val _isScanning = MutableStateFlow(false)
@@ -193,8 +195,8 @@ class CardBalNfcReader : ViewModel() {
         }
         try {
             DebugLog.log("Scan", "Tag detected: ${technologies.joinToString(", ") { it.substringAfterLast('.') }}")
-            val candidates = if (pin == null) decoders.filter(registration.type::allows)
-            else listOf(ChineseLocalDecoder(pin) { verify ->
+            val candidates = if (pin == null) decoders(registration).filter(registration.type::allows)
+            else listOf(ChineseLocalDecoder(pin, suzhouAttempts) { verify ->
                 synchronized(this) { current === registration && (!verify || registration.beginVerification()) }
             })
             val snapshot = TransitApplication.combine(read(candidates) { decoder ->
@@ -222,9 +224,12 @@ class CardBalNfcReader : ViewModel() {
         // SELECTs ran first in 2.6.0 and left City Union-only cards unreadable.
         // Madrid cards are read online, after the public DESFire layouts.
         internal fun orderedDecoders(clipperLookup: ClipperLookup, octopusStore: OctopusMetadataStore?, developerMode: Boolean = false,
-                                     madridPreferences: SharedPreferences? = null): List<TransitCardDecoder> = listOf(
+                                     madridPreferences: SharedPreferences? = null,
+                                     suzhouAttempts: ChineseLocalProtocol.SuzhouPINAttempts = ChineseLocalProtocol.sessionAttempts,
+                                     beginLocalCommand: (Boolean) -> Boolean = { true }): List<TransitCardDecoder> = listOf(
             CEPASDecoder(), MacauPassDecoder(), ClipperDecoder(clipperLookup), ClipperUltralightDecoder(clipperLookup),
-            StoredValueDecoder(), MadridTtpDecoder(madridPreferences), CalypsoDecoder(), Iso7816Decoder(developerMode), ChineseLocalDecoder(), CharlieCardDecoder(), JapaneseICDecoder(octopusStore),
+            StoredValueDecoder(), MadridTtpDecoder(madridPreferences), CalypsoDecoder(), Iso7816Decoder(developerMode),
+            ChineseLocalDecoder(attempts = suzhouAttempts, beginCommand = beginLocalCommand), CharlieCardDecoder(), JapaneseICDecoder(octopusStore),
         )
 
         /** Reads in order until one decoder succeeds. After a City Union / T-Union read, the local

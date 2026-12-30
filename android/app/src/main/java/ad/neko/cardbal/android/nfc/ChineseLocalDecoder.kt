@@ -1,5 +1,6 @@
 package ad.neko.cardbal.android.nfc
 
+import android.content.SharedPreferences
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
 import ad.neko.cardbal.android.data.*
@@ -7,12 +8,32 @@ import ad.neko.cardbal.android.util.hexString
 import ad.neko.cardbal.android.util.hexToBytes
 import kotlinx.datetime.Instant
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.time.ZoneId
 
 /** Independent implementation of public PBOC wire facts. See docs/decoding/china-local.md. */
 internal object ChineseLocalProtocol {
     class SuzhouPIN(val cardInfo: ByteArray, val digits: ByteArray)
+    private val defaultDigits = "123456".hexToBytes()
+    class SuzhouPINAttempts(private val preferences: SharedPreferences? = null) {
+        private val local = mutableMapOf<String, String>()
+
+        @Synchronized fun reserve(key: String, automatic: Boolean): String? {
+            if (automatic) {
+                val status = preferences?.getString(key, null) ?: local[key]
+                if (status != null) return status
+            }
+            return if (save(key, "Wallet PIN required")) null else "Wallet PIN required"
+        }
+
+        @Synchronized fun save(key: String, status: String?): Boolean {
+            if (preferences != null) return preferences.edit().putString(key, status).commit()
+            if (status == null) local.remove(key) else local[key] = status
+            return true
+        }
+    }
+    val sessionAttempts = SuzhouPINAttempts()
     enum class Kind(val aids: List<String>, val family: String, val city: String) {
         // Specific names before Beijing's generic short ones.
         Shenzhen(listOf("5041592E535A54"), "Shenzhen Tong", "Shenzhen"),
@@ -66,7 +87,10 @@ internal object ChineseLocalProtocol {
         return History(date, when (type) { 2 -> amount; 6, 9 -> -amount; else -> null },
             type, bytes.copyOfRange(10, 16).hexString(), uint(bytes.copyOfRange(0, 2)).toInt())
     }
-    fun read(suzhouPIN: SuzhouPIN? = null, exchange: (ByteArray) -> ByteArray): Result? {
+    private fun suzhouSerial(info: ByteArray?) = info?.takeIf { it.size == 30 }?.copyOfRange(10, 20)
+        ?.takeIf(::validSerial)?.hexString()?.takeIf { number -> number.all { it in '0'..'9' } }
+
+    fun read(suzhouPIN: SuzhouPIN? = null, attempts: SuzhouPINAttempts = sessionAttempts, exchange: (ByteArray) -> ByteArray): Result? {
         var status: Int? = null
         fun command(request: ByteArray): ByteArray? {
             var current = request; val output = ByteArrayOutputStream(); var corrected = false
@@ -110,15 +134,24 @@ internal object ChineseLocalProtocol {
                 var balanceAccess: String? = null
                 if (kind == Kind.Suzhou && status == 0x6982) {
                     balanceAccess = "Wallet PIN required"
-                    if (suzhouPIN != null && suzhouPIN.digits.size == 3 && suzhouInfo?.size == 30 && suzhouInfo.contentEquals(suzhouPIN.cardInfo)) {
-                        val verification = runCatching { exchange("0020000003".hexToBytes() + suzhouPIN.digits) }.getOrNull()
-                        when (verification?.hexString()) {
-                            "9000" -> {
-                                balanceAccess = null
-                                balance = command(balanceCommand)
+                    val serial = suzhouSerial(suzhouInfo)
+                    if (serial != null && (suzhouPIN == null || (suzhouPIN.digits.size == 3 && suzhouInfo.contentEquals(suzhouPIN.cardInfo)))) {
+                        val key = "suzhou.pin." + MessageDigest.getInstance("SHA-256").digest(serial.toByteArray()).hexString()
+                        balanceAccess = attempts.reserve(key, automatic = suzhouPIN == null)
+                        if (balanceAccess == null) {
+                            val digits = suzhouPIN?.digits ?: defaultDigits
+                            val verification = runCatching { exchange("0020000003".hexToBytes() + digits) }.getOrNull()
+                            when (verification?.hexString()) {
+                                "9000" -> {
+                                    if (digits.contentEquals(defaultDigits)) attempts.save(key, null)
+                                    balance = command(balanceCommand)
+                                }
+                                "6983", "63C0" -> {
+                                    balanceAccess = "Wallet PIN blocked"
+                                    attempts.save(key, balanceAccess)
+                                }
+                                else -> balanceAccess = "Wallet PIN verification failed"
                             }
-                            "6983", "63C0" -> balanceAccess = "Wallet PIN blocked"
-                            else -> balanceAccess = "Wallet PIN verification failed"
                         }
                     }
                 }
@@ -191,7 +224,7 @@ internal object ChineseLocalProtocol {
             return "${text.substring(0, 4)}-${text.substring(4, 6)}-${text.substring(6)}"
         }
         val serial = when (kind) {
-            Kind.Suzhou -> info?.takeIf { it.size == 30 }?.copyOfRange(10, 20)?.takeIf(::validSerial)?.hexString()?.takeIf { number -> number.all { it in '0'..'9' } }
+            Kind.Suzhou -> suzhouSerial(info)
             Kind.Shenzhen -> info?.takeIf { it.size >= 20 }?.copyOfRange(16, 20)?.takeIf(::validSerial)?.let {
                 val value = uint(it.reversedArray()); val sum = value.toString().sumOf { digit -> digit.digitToInt() }
                 "$value(${(10 - sum % 10) % 10})"
@@ -248,6 +281,7 @@ internal object ChineseLocalProtocol {
 
 class ChineseLocalDecoder internal constructor(
     private val access: ChineseLocalProtocol.SuzhouPIN? = null,
+    private val attempts: ChineseLocalProtocol.SuzhouPINAttempts = ChineseLocalProtocol.sessionAttempts,
     private val beginCommand: (verify: Boolean) -> Boolean = { true },
 ) : TransitCardDecoder {
     override fun canDecode(tag: Tag) = IsoDep.get(tag) != null
@@ -264,7 +298,7 @@ class ChineseLocalDecoder internal constructor(
     // A PIN is claimed before checking the card identity. If the Activity pauses or NFC
     // goes away during those probes, do not send the next command (in particular VERIFY).
     internal fun readConnected(uid: String, scannedAt: Instant, exchange: (ByteArray) -> ByteArray): TransitCardSnapshot? {
-        return read(uid, scannedAt, access) { request ->
+        return read(uid, scannedAt, access, attempts) { request ->
             check(beginCommand(request.getOrNull(1)?.toInt() == 0x20)) { "Read cancelled" }
             exchange(request)
         }
@@ -272,10 +306,11 @@ class ChineseLocalDecoder internal constructor(
 
     companion object {
         internal fun read(uid: String, scannedAt: Instant, exchange: (ByteArray) -> ByteArray): TransitCardSnapshot? =
-            read(uid, scannedAt, null, exchange)
+            read(uid, scannedAt, null, ChineseLocalProtocol.sessionAttempts, exchange)
 
-        private fun read(uid: String, scannedAt: Instant, access: ChineseLocalProtocol.SuzhouPIN?, exchange: (ByteArray) -> ByteArray): TransitCardSnapshot? {
-            val result = ChineseLocalProtocol.read(access, exchange) ?: return null
+        private fun read(uid: String, scannedAt: Instant, access: ChineseLocalProtocol.SuzhouPIN?,
+                         attempts: ChineseLocalProtocol.SuzhouPINAttempts, exchange: (ByteArray) -> ByteArray): TransitCardSnapshot? {
+            val result = ChineseLocalProtocol.read(access, attempts, exchange) ?: return null
             if (uid.isBlank() && result.serial == null) return null
             // A Lingnan Pass member card (羊城通, 广佛通, …) is named like a T-Union city card.
             val issuer = result.issuer?.let { ChineseLocalProtocol.lingnanIssuers[it] }

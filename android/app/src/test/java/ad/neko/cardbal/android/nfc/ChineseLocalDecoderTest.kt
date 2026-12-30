@@ -23,6 +23,7 @@ class ChineseLocalDecoderTest {
                 "00A404000B535558494E2E444446303100" -> success
                 "00B0950000" -> info + success
                 "805C000104" -> balance
+                "0020000003123456" -> "63C2".hexToBytes()
                 "00B201C417" -> "6982".hexToBytes()
                 else -> {
                     assertEquals(0xA4, command[1].toInt() and 255)
@@ -34,6 +35,7 @@ class ChineseLocalDecoderTest {
         assertEquals("Suzhou Citizen Card", locked.cardFamily)
         assertEquals("00012345678901234567", locked.realSerialNumber)
         assertNull(locked.balanceText)
+        assertTrue(locked.resultFields.any { it.value == "Wallet PIN verification failed" })
         assertNull(locked.applications!!.single().balanceText)
         assertTrue(locked.rawTransactions.isEmpty())
         val fare = "0123000000FF0000FA0601020304050620260715083041".hexToBytes()
@@ -52,6 +54,47 @@ class ChineseLocalDecoderTest {
             assertEquals(c.toString(), c["minor"]!!.jsonPrimitive.longOrNull,
                 ChineseLocalProtocol.balanceMinor(c["hex"]!!.jsonPrimitive.content.hexToBytes()))
         }
+    }
+
+    @Test fun suzhouUsesDefaultOnceAndSuppressesFailedOrInterruptedAttemptsPerCard() {
+        val info = "000000000000000000000001234567890123456720240101203012310000".hexToBytes()
+        val attempts = mutableListOf<String>()
+        val store = ChineseLocalProtocol.SuzhouPINAttempts()
+        fun scan(status: String?, manual: String? = null): ChineseLocalProtocol.Result {
+            var verified = false
+            val access = manual?.let { ChineseLocalProtocol.SuzhouPIN(info, it.hexToBytes()) }
+            return ChineseLocalProtocol.read(access, store) { command ->
+                when (command.hexString()) {
+                    "00A404000B535558494E2E444446303100" -> { verified = false; success }
+                    "00B0950000" -> info + success
+                    "805C000104" -> if (verified) ByteArray(4) + success else "6982".hexToBytes()
+                    "00B201C417" -> if (verified) ByteArray(23) { 1 } + success else missing
+                    else -> if (command[1].toInt() == 0x20) {
+                        attempts.add(command.hexString())
+                        verified = status == "9000"
+                        status?.hexToBytes() ?: throw java.io.IOException()
+                    } else missing
+                }
+            }!!
+        }
+        repeat(2) {
+            val automatic = scan("9000")
+            assertEquals(0L, automatic.balanceMinor)
+            assertEquals(1, automatic.records.size)
+        }
+        assertEquals("Wallet PIN verification failed", scan("63C2").balanceAccess)
+        assertEquals("Wallet PIN required", scan("9000").balanceAccess)
+        assertEquals(List(3) { "0020000003123456" }, attempts)
+        assertEquals(0L, scan("9000", manual = "017284").balanceMinor)
+        assertEquals("Wallet PIN required", scan("9000").balanceAccess)
+        assertEquals(4, attempts.size)
+        assertEquals("0020000003017284", attempts.last())
+        info[19] = 0x68
+        scan(null)
+        scan("9000")
+        info[19] = 0xFA.toByte()
+        scan("9000")
+        assertEquals(5, attempts.size)
     }
 
     @Test fun suzhouExplicitVerificationIsSentOnceAndKeepsTheWalletSelected() {
